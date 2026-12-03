@@ -27,7 +27,7 @@ spec:
         - run
         - --config
         - /config/config.yaml
-        image: ghcr.io/bakito/adguardhome-sync:v0.10.1
+        image: ghcr.io/bakito/adguardhome-sync:v0.10.2
         imagePullPolicy: Always
         name: adguardhome-sync
         resources:
