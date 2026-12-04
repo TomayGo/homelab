@@ -46,8 +46,8 @@ bastion（VM 110、192.168.1.78）は、通常運用でAnsible、OpenTofu、kube
 ```sh
 # 1. pve-2（置き場所の記録は ansible/vars/guests.yml）でVMを作る。ディスクはHA用に共有のceph-pool。
 #    Debian（genericcloud）のイメージは、取得元と版を確かめてから使う。net0のMACは作成後に控えて、ansible/vars/guests.ymlに足す
-qm create 110 --name bastion --memory 2048 --balloon 0 --cores 2 --sockets 1 --cpu host --ostype l26 \
-  --scsihw virtio-scsi-single --agent 1 --onboot 1 --serial0 socket --vga serial0 \
+qm create 110 --name bastion --memory 2048 --balloon 0 --cores 2 --cpu host --ostype l26 \
+  --scsihw virtio-scsi-single --agent enabled=1 --onboot 1 --serial0 socket --vga serial0 \
   --net0 virtio,bridge=vmbr0
 qm importdisk 110 /var/lib/vz/template/iso/<debian-genericcloud>.qcow2 ceph-pool
 qm set 110 --scsi0 ceph-pool:vm-110-disk-0 --boot order=scsi0 --ide2 ceph-pool:cloudinit \

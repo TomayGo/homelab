@@ -81,7 +81,8 @@ guests:
     net0: name=eth0,bridge=vmbr0,gw=192.168.1.1,hwaddr=BC:24:11:86:21:17,ip=192.168.1.86/24,type=veth
     ostype: debian
 # HA 踏み台 VM（playbooks/bastion.yml、docs/recovery.md）。HA の rule は playbooks/ha.yml（pve-2 優先）
-# net0（MAC）と boot は、作成した VM 110 の実値（qm config 110、2026-12-04）
+# net0（MAC）と boot は、作成した VM 110 の実値（qm config 110、2026-12-04）。agent は API が返す形（enabled=1）で書く（1 と書くと毎回 drift になる）。
+# sockets は実 VM では未設定（既定の 1）なので書かない
 # ide2（cloud-init）、ciuser、sshkeys、ipconfig0、nameserver は管理しない（作成時だけ使い、あとは手で変えない）
 - vmid: 110
   node: pve-2
@@ -89,11 +90,10 @@ guests:
   config:
     name: bastion
     cores: 2
-    sockets: 1
     cpu: host
     memory: 2048
     balloon: 0
-    agent: 1
+    agent: enabled=1
     onboot: 1
     ostype: l26
     scsihw: virtio-scsi-single
