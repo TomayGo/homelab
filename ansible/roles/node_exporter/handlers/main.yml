@@ -3,5 +3,5 @@
     name: node_exporter
     state: restarted
     daemon_reload: true
-  # 初回の --check では unit ファイルがまだ無く、サービスが見つからず失敗する（unit を入れる予定のときだけ無視する）
-  ignore_errors: "{{ ansible_check_mode and node_exporter_unit is changed }}"
+  # 初回の --check では unit ファイルがまだ無く、サービスが見つからず失敗する（unit を入れる予定のときだけ飛ばす）
+  when: not (ansible_check_mode and (node_exporter_unit | default({})) is changed)
