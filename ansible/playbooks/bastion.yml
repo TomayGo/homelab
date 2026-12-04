@@ -9,5 +9,5 @@
   roles:
     - { role: iac_tools, tags: [iac_tools] }
     - { role: node_exporter, tags: [node_exporter] }
-    # pvectl を bastion から動かす（off-cluster）。PVE 3 ノードに同じ版を入れてから流す（docs/phase5.md）。--tags pvectl で単独でも流せる
+    # pvectl を bastion から動かす（off-cluster）。PVE 3 ノードに同じ版を入れてから流す（docs/phase5.md）。初回は --tags iac_tools,pvectl（tmux などは iac_tools が入れる）、以降は --tags pvectl だけでも流せる
     - { role: pvectl, pvectl_role: offcluster, tags: [pvectl] }

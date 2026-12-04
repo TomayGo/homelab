@@ -1,0 +1,24 @@
+# 「いま pvectl が動いていないか」から pvectl_in_use_reason（空なら入れ替えてよい）を組み立てる。node と offcluster で共通
+# 呼ぶ前に決めておく変数:
+#   pvectl_probe_lock           present（maintenance.lock がある）/ それ以外（ない、または見ていない）
+#   pvectl_probe_heartbeat_age  heartbeat.json の経過秒（ノード側の時計）/ none（ファイルなし、または見ていない）/ unknown（測れなかった）
+#   pvectl_local_running        任意。この host の pgrep の結果（register した値）
+#   pvectl_extra_in_use_reason  任意。呼び出し側が足す理由（1 つの文字列）
+# heartbeat は、maintenance.lock のない間（rolling のノードの間）の実行中を見つける。120 秒以内、負の値（時計のずれ）、測れなかったものは、
+# どれも断る側に倒す。古い heartbeat（異常終了の残り）だけは止めない。止めるかどうかを自動で決めない pvectl の方針と同じで、人が pvectl doctor で見る
+- name: Reason not to replace pvectl
+  vars:
+    pvectl_hb_age: "{{ pvectl_probe_heartbeat_age | default('none') | string }}"
+    pvectl_hb_is_old: "{{ pvectl_hb_age is match('^[0-9]+$') and pvectl_hb_age | int > pvectl_heartbeat_max_age | int }}"
+    pvectl_reasons: >-
+      {{ [
+        '/etc/pve/pvectl/maintenance.lock がある（pvectl status で確認）'
+          if (pvectl_probe_lock | default('absent') | string) == 'present' else '',
+        '新しい heartbeat.json がある（' ~ pvectl_hb_age ~ ' 秒前。ノードの間の rolling かもしれない）'
+          if pvectl_hb_age != 'none' and not (pvectl_hb_is_old | bool) else '',
+        'この host で pvectl のプロセスが動いている'
+          if (pvectl_local_running.rc | default(1)) == 0 else '',
+        pvectl_extra_in_use_reason | default('')
+      ] | select | list }}
+  ansible.builtin.set_fact:
+    pvectl_in_use_reason: "{{ ('入れ替えない: ' ~ (pvectl_reasons | join(' / '))) if pvectl_reasons | length > 0 else '' }}"

@@ -1,19 +1,31 @@
-# PVE ノード。入れ替えを断る条件は今までと同じ（maintenance.lock があること）
+# PVE ノード。入れ替えを断る条件は offcluster と同じ（maintenance.lock があること、新しい heartbeat.json があること。tasks/in_use.yml）
 # rolling の引き継ぎは peer の --version が同じでないと断るので、実行中に入れ替えない
-- name: No pvectl run is in progress
+- name: Is a pvectl run in progress
   ansible.builtin.stat:
     path: /etc/pve/pvectl/maintenance.lock
+    get_checksum: false
   register: pvectl_lock
 
-- name: Reason not to replace pvectl
-  ansible.builtin.set_fact:
-    pvectl_in_use_reason: "/etc/pve/pvectl/maintenance.lock があるので入れ替えない（pvectl status で確認）"
-  when: pvectl_lock.stat.exists
+# 経過時間はこのノードの時計で測る（stat の mtime も、date もこのノードのもの）。測れなければ unknown（断る側）
+- name: Age of heartbeat.json
+  ansible.builtin.shell:
+    executable: /bin/bash
+    cmd: |
+      f=/etc/pve/pvectl/heartbeat.json
+      [ -e "$f" ] || { echo none; exit 0; }
+      m=$(stat -c %Y "$f") && echo $(( $(date +%s) - m )) || echo unknown
+  register: pvectl_heartbeat
+  # 読むだけ。--check でも流す
+  check_mode: false
+  changed_when: false
 
-- name: Nothing is in the way of replacing pvectl
+- name: Facts for in_use.yml
   ansible.builtin.set_fact:
-    pvectl_in_use_reason: ""
-  when: not pvectl_lock.stat.exists
+    pvectl_probe_lock: "{{ 'present' if pvectl_lock.stat.exists else 'absent' }}"
+    pvectl_probe_heartbeat_age: "{{ pvectl_heartbeat.stdout | trim }}"
+
+- name: Reason not to replace pvectl
+  ansible.builtin.import_tasks: in_use.yml
 
 - name: Install pvectl
   ansible.builtin.import_tasks: install.yml

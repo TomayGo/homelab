@@ -1,5 +1,5 @@
 # HA 踏み台 VM bastion（VMID 110）。pvectl をノードの外から動かす（TomayGo/pvectl の off-cluster モード）。
-# 通常は `ansible-playbook playbooks/bastion.yml -c local --tags pvectl`（bastion 自身に流す）。
+# 通常は `ansible-playbook playbooks/bastion.yml -c local --tags iac_tools,pvectl`（bastion 自身に流す。tmux などは iac_tools が入れる）。
 # このファイルは delegate_to を使わない。クラスタの情報は bastion から ssh を 1 回実行して読む。
 # そうしないと、-c local では委任先まで local になり、bastion 自身の（存在しない）/etc/pve を読んでしまう。
 # 全損後の再構築（scripts/bastion-bootstrap.sh）は -i 'bastion,'（インラインの inventory）で流し、PVE へ ssh できないので
@@ -13,6 +13,8 @@
     quiet: true
 
 # pvectl の Validate（TomayGo/pvectl internal/hostctx/offcluster.go）と同じ条件。通らない設定を置いて、実行のときに初めて断られないようにする
+# 期間は Go の time.ParseDuration の書式（単位つき。`30` のような数字だけは pvectl が受け付けない）。1s 以上は、下の「秒にする」で確かめる
+# IP は pvectl が受け付ける形（IPv6 も）のうち、IPv4（各 0〜255、先頭の 0 なし）に絞る。trusted_sources だけは IPv6 の書き方も通す
 - name: offcluster.yaml values pvectl accepts
   ansible.builtin.assert:
     that:
@@ -20,26 +22,67 @@
       - pvectl_offcluster_dir == '/etc/pvectl'
       - pvectl_offcluster_name | string | trim | length > 0
       - pvectl_offcluster_vmid | int > 0
+      - pvectl_offcluster_nodes is mapping
       - pvectl_offcluster_nodes | length > 0
       - pvectl_offcluster_nodes.keys() | select('match', '^[A-Za-z0-9][A-Za-z0-9-]{0,62}$') | list | length == pvectl_offcluster_nodes | length
-      - pvectl_offcluster_nodes.values() | select('match', '^[0-9]{1,3}([.][0-9]{1,3}){3}$') | list | length == pvectl_offcluster_nodes | length
-      - pvectl_offcluster_state_dir is match('^/[^\r\n]*$')
+      - pvectl_offcluster_nodes.values() | select('match', pvectl_ipv4_re) | list | length == pvectl_offcluster_nodes | length
+      - pvectl_offcluster_state_dir is match('^/[^\\r\\n]*$')
       - pvectl_offcluster_ssh_user is match('^[a-z_][a-z0-9_-]{0,31}$')
-      - pvectl_offcluster_ssh_connect_timeout is match('^[0-9]+([.][0-9]+)?(s|m|h)$')
-      - pvectl_offcluster_ssh_op_timeout is match('^[0-9]+([.][0-9]+)?(s|m|h)$')
-      - pvectl_offcluster_heartbeat_interval is match('^[0-9]+([.][0-9]+)?(s|m|h)$')
-      - pvectl_offcluster_trusted_sources is sequence
+      - pvectl_offcluster_ssh_connect_timeout | string is match(pvectl_duration_re)
+      - pvectl_offcluster_ssh_op_timeout | string is match(pvectl_duration_re)
+      - pvectl_offcluster_heartbeat_interval | string is match(pvectl_duration_re)
+      - pvectl_offcluster_trusted_sources is iterable and pvectl_offcluster_trusted_sources is not string and pvectl_offcluster_trusted_sources is not mapping
+      - pvectl_offcluster_trusted_sources | select('string') | select('match', pvectl_source_re) | list | length == pvectl_offcluster_trusted_sources | length
       - pvectl_offcluster_ssh_identity_file is string
     fail_msg: "pvectl_offcluster_* の値が pvectl の off-cluster 設定の条件（internal/hostctx/offcluster.go の Validate）を満たさない"
     quiet: true
+  vars:
+    pvectl_ipv4_octet: '(25[0-5]|2[0-4][0-9]|1[0-9]{2}|[1-9]?[0-9])'
+    pvectl_ipv4_re: '^{{ pvectl_ipv4_octet }}([.]{{ pvectl_ipv4_octet }}){3}$'
+    # IPv4（任意で /0〜/32）。IPv6 は ':' を含む 16 進と任意の /0〜/128 だけを見る（厳密な検証は pvectl が行う）
+    pvectl_source_re: '^({{ pvectl_ipv4_octet }}([.]{{ pvectl_ipv4_octet }}){3}(/(3[0-2]|[12]?[0-9]))?|[0-9A-Fa-f:]*:[0-9A-Fa-f:.]*(/(12[0-8]|1[01][0-9]|[1-9]?[0-9]))?)$'
+    pvectl_duration_re: '^([0-9]+([.][0-9]+)?(ns|us|ms|s|m|h))+$'
 
-# iac_tools_hosts（bastion の /etc/hosts）と同じノード・IP であること。iac_tools のロールが同じ play にないときは比べない
+# 期間を秒にする（pvectl の config.Duration は time.ParseDuration。1s 以上でなければ pvectl が断る）。
+# ssh の ConnectTimeout と timeout は秒で渡し、heartbeat の判定の幅と比べるのにも使う
+- name: Durations as seconds
+  ansible.builtin.set_fact:
+    pvectl_offcluster_secs: >-
+      {%- set total = namespace(v=0.0) -%}
+      {%- set unit_secs = {'ns': 0.000000001, 'us': 0.000001, 'ms': 0.001, 's': 1, 'm': 60, 'h': 3600} -%}
+      {%- for num, unit in item.value | string | regex_findall('([0-9]+(?:[.][0-9]+)?)(ns|us|ms|s|m|h)') -%}
+      {%- set total.v = total.v + (num | float) * unit_secs[unit] -%}
+      {%- endfor -%}
+      {{ pvectl_offcluster_secs | default({}) | combine({item.key: total.v}) }}
+  loop:
+    - { key: connect, value: "{{ pvectl_offcluster_ssh_connect_timeout }}" }
+    - { key: op, value: "{{ pvectl_offcluster_ssh_op_timeout }}" }
+    - { key: heartbeat, value: "{{ pvectl_offcluster_heartbeat_interval }}" }
+  loop_control:
+    label: "{{ item.key }}"
+
+- name: Durations are at least 1s, and the ssh bounds fit the task
+  ansible.builtin.assert:
+    that:
+      - pvectl_offcluster_secs.connect | float >= 1
+      - pvectl_offcluster_secs.op | float >= 1
+      - pvectl_offcluster_secs.heartbeat | float >= 1
+      # 下の ssh の task（timeout: 180）に、全ノードを順に試す時間（1 ノードの上限 + kill までの 5 秒）が収まること
+      - (pvectl_offcluster_nodes | length) * ((pvectl_offcluster_secs.op | float | round(0, 'ceil') | int) + 5) <= 170
+      # pvectl 自身の「実行中」の判定の幅（固定の 120 秒）と、heartbeat の 4 間隔より狭くしない
+      - pvectl_heartbeat_max_age | int >= [120, 4 * (pvectl_offcluster_secs.heartbeat | float)] | max
+    fail_msg: >-
+      期間は単位つきで 1s 以上（ssh.connect_timeout、ssh.op_timeout、heartbeat_interval）。
+      ssh.op_timeout × ノード数は 170 秒以内。pvectl_heartbeat_max_age は 120 以上かつ heartbeat_interval の 4 倍以上
+    quiet: true
+
+# iac_tools_hosts（bastion の /etc/hosts）と同じノードと IP の組であること。iac_tools のロールが同じ play にないときは比べない
 - name: pvectl nodes agree with iac_tools_hosts
   ansible.builtin.assert:
     that: >-
       (iac_tools_hosts | selectattr('names', 'in', pvectl_offcluster_nodes.keys() | list)
-      | map(attribute='ip') | sort | list) == (pvectl_offcluster_nodes.values() | sort | list)
-    fail_msg: "pvectl_offcluster_nodes が iac_tools_hosts の pve-1〜3 と違う（IP を変えるときは両方を直す）"
+      | items2dict(key_name='names', value_name='ip')) == pvectl_offcluster_nodes
+    fail_msg: "pvectl_offcluster_nodes が iac_tools_hosts の pve-1〜3 と違う（ノード名と IP の組。IP を変えるときは両方を直す）"
     quiet: true
   when: iac_tools_hosts is defined
 
@@ -53,6 +96,7 @@
 # 全部読んでから出力し、最後に終端の行を出す（途中で切れた答えを信じない。pvectl の offsync.go の syncScript と同じ作り）。
 # ホスト鍵の確認は bastion の ~/.ssh/known_hosts（今の Ansible と同じ信頼の起点）。StrictHostKeyChecking=yes なので、未確認のノードは断られる。
 # 鍵は ssh の既定のもの（pvectl_offcluster_ssh_identity_file があればそれ）。経過時間はノード側の時計で測る
+# 1 ノードごとの上限は timeout（ssh.op_timeout）。ConnectTimeout は接続まで、ServerAlive* は通ったあとの無応答（ssh が黙って止まる）を切る
 - name: Read the cluster state from a PVE node (a single ssh)
   when: pvectl_offcluster_sync | bool
   # PVE ノードの pmxcfs を読むだけで、bastion には何も書かない。--check でも流す
@@ -63,14 +107,15 @@
     executable: /bin/bash
     cmd: |
       set -o pipefail
-      opts=(-o BatchMode=yes -o ConnectTimeout=10 -o StrictHostKeyChecking=yes)
+      opts=(-o BatchMode=yes -o "ConnectTimeout=$PVECTL_CONNECT_SECS" -o ServerAliveInterval=5 -o ServerAliveCountMax=3 -o StrictHostKeyChecking=yes)
       if [ -n "$PVECTL_IDENTITY" ]; then opts+=(-o IdentitiesOnly=yes -i "$PVECTL_IDENTITY"); fi
       errf=$(mktemp) || exit 1
       trap 'rm -f "$errf"' EXIT
       tried=""
       for ip in $PVECTL_NODE_IPS; do
-        if out=$(ssh "${opts[@]}" "$PVECTL_SSH_USER@$ip" "$PVECTL_REMOTE_SCRIPT" 2>"$errf"); then
-          printf '%s\n' "$out"
+        if out=$(timeout -k 5 "$PVECTL_OP_SECS" ssh -n "${opts[@]}" "$PVECTL_SSH_USER@$ip" "$PVECTL_REMOTE_SCRIPT" 2>"$errf"); then
+          # どのノードの答えかを、ノード側の出力より前に自分で書く（ノードの .bashrc などの出力に紛れない）
+          printf 'PVECTL-REACHED=%s\n%s\n' "$ip" "$out"
           exit 0
         fi
         tried="$tried$ip: $(head -c 300 "$errf" | tr '\n' ' ') | "
@@ -80,8 +125,12 @@
   environment:
     PVECTL_IDENTITY: "{{ pvectl_offcluster_ssh_identity_file }}"
     PVECTL_SSH_USER: "{{ pvectl_offcluster_ssh_user }}"
+    # ssh は整数秒だけを受け付ける。pvectl と同じく ConnectTimeout は切り捨て、op の上限は切り上げ（上の assert で 1 以上と確かめてある）
+    PVECTL_CONNECT_SECS: "{{ pvectl_offcluster_secs.connect | float | int }}"
+    PVECTL_OP_SECS: "{{ pvectl_offcluster_secs.op | float | round(0, 'ceil') | int }}"
     # pve-1, pve-2, pve-3 の順（名前の昇順。pvectl の NodeNames と同じ）
     PVECTL_NODE_IPS: "{{ pvectl_offcluster_nodes | dictsort | map(attribute=1) | join(' ') }}"
+    # ノードの版は絶対パスで呼ぶ（非対話の ssh の PATH に頼らない）。測れなければ unknown（このあと入れ替えを断る側に倒す）
     PVECTL_REMOTE_SCRIPT: |
       dir={{ pvectl_offcluster_state_dir | quote }}
       lock=absent
@@ -90,11 +139,14 @@
       if [ -e "$dir/heartbeat.json" ]; then
         m=$(stat -c %Y "$dir/heartbeat.json") && hb=$(( $(date +%s) - m )) || hb=unknown
       fi
+      nv=$(/usr/local/bin/pvectl --version 2>/dev/null | head -n 1)
+      [ -n "$nv" ] || nv=unknown
       ca=$(cat /etc/pve/pve-root-ca.pem) || exit 1
-      kh=$(for f in /etc/pve/nodes/*/ssh_known_hosts; do [ -f "$f" ] && cat "$f"; done; true)
+      kh=$(for f in /etc/pve/nodes/*/ssh_known_hosts; do [ -f "$f" ] && awk 1 "$f"; done; true)
       echo PVECTL-OK
       echo "lock=$lock"
       echo "heartbeat_age=$hb"
+      echo "node_version=$nv"
       echo -----PVECTL-CA-----
       printf '%s\n' "$ca"
       echo -----PVECTL-KNOWN-HOSTS-----
@@ -102,52 +154,68 @@
       echo -----PVECTL-END-----
   register: pvectl_cluster_read
 
+# ノードの .bashrc などが前置きを出しても、終端の行と先頭の PVECTL-OK の行（行頭から行末まで）があればよい
 - name: The reply from the PVE node is whole
   ansible.builtin.assert:
-    that: pvectl_cluster_read.stdout | trim is match('(?s)PVECTL-OK\n.*-----PVECTL-END-----$')
+    that: pvectl_cluster_read.stdout is search('(?ms)^PVECTL-OK$.*^-----PVECTL-END-----$')
     fail_msg: "PVE ノードの答えが途中で切れている（ssh が切れた可能性）。もう一度流す"
     quiet: true
   when: pvectl_offcluster_sync | bool
 
-# 答えを 4 つに分ける。Jinja の文字列は バックスラッシュを解釈する（1 が別の文字になる）ので、regex のバックスラッシュは 2 つ書く。ブロックスカラー（>-）の中ならそのまま渡る
+# 答えを分ける。{{ }} の中の文字列は、ansible-core 2.19 ではバックスラッシュを Jinja が解釈しない（YAML が解釈する分だけ）。
+# ブロックスカラー（>-）の中の regex は、バックスラッシュを 1 つだけ書く（\S、\1）。2 つ書くと、文字としての `\` を探してしまう。
+# assert の that: は式として評価され、Jinja が解釈するので、そちらは `\\s` のように 2 つ書く（このファイルの他の assert と同じ）
+# 先に、PVECTL-OK から終端までの本体を切り出し（前置きと後ろの出力を捨てる）、そこから項目を読む
+- name: The reply of the cluster, without what surrounds it
+  when: pvectl_offcluster_sync | bool
+  ansible.builtin.set_fact:
+    pvectl_cluster_body: >-
+      {{ pvectl_cluster_read.stdout | regex_search('(?ms)^PVECTL-OK\n(.*^-----PVECTL-END-----)$', '\1') | first }}
+    pvectl_cluster_reached: >-
+      {{ pvectl_cluster_read.stdout | regex_search('(?m)^PVECTL-REACHED=(\S+)$', '\1') | first }}
+
 - name: What the cluster says
   when: pvectl_offcluster_sync | bool
   ansible.builtin.set_fact:
-    pvectl_cluster_lock: >-
-      {{ pvectl_cluster_read.stdout | regex_search('(?m)^lock=([a-z]+)$', '\\1') | first }}
-    pvectl_cluster_heartbeat_age: >-
-      {{ pvectl_cluster_read.stdout | regex_search('(?m)^heartbeat_age=(\\S+)$', '\\1') | first }}
+    pvectl_probe_lock: >-
+      {{ pvectl_cluster_body | regex_search('(?m)^lock=([a-z]+)$', '\1') | first }}
+    pvectl_probe_heartbeat_age: >-
+      {{ pvectl_cluster_body | regex_search('(?m)^heartbeat_age=(\S+)$', '\1') | first }}
+    pvectl_cluster_node_version: >-
+      {{ pvectl_cluster_body | regex_search('(?m)^node_version=(.*)$', '\1') | first }}
     pvectl_cluster_ca: >-
-      {{ pvectl_cluster_read.stdout | regex_search('(?s)-----PVECTL-CA-----\\n(.*)\\n-----PVECTL-KNOWN-HOSTS-----\\n', '\\1') | first }}
+      {{ pvectl_cluster_body | regex_search('(?s)-----PVECTL-CA-----\n(.*)\n-----PVECTL-KNOWN-HOSTS-----\n', '\1') | first }}
     pvectl_cluster_known_hosts: >-
-      {{ pvectl_cluster_read.stdout | regex_search('(?s)-----PVECTL-KNOWN-HOSTS-----\\n(.*?)\\n?-----PVECTL-END-----', '\\1') | first }}
+      {{ pvectl_cluster_body | regex_search('(?s)-----PVECTL-KNOWN-HOSTS-----\n(.*?)\n?-----PVECTL-END-----', '\1') | first }}
 
-# 手元（クラスタ側）に pvectl が動いているしるし。maintenance.lock は ノードの間（rolling の待ち）にはないので、新しい heartbeat も見る。
-# 古い heartbeat（異常終了の残り）は止めない。止めるかどうかを自動で決めない pvectl の方針と同じで、人が pvectl doctor で見る
+# ノードに ssh しないとき（pvectl_offcluster_sync=false）は、クラスタの状態を見ていないので、ないものとして扱う
+- name: Nothing seen of the cluster
+  when: not (pvectl_offcluster_sync | bool)
+  ansible.builtin.set_fact:
+    pvectl_probe_lock: absent
+    pvectl_probe_heartbeat_age: none
+
+# 手元（クラスタ側）に pvectl が動いているしるし。maintenance.lock は ノードの間（rolling の待ち）にはないので、新しい heartbeat も見る（tasks/in_use.yml）。
+# pgrep は、見つかれば 0、なければ 1。それ以外（2 以上）は pgrep 自身の失敗なので止める
 - name: Is pvectl running on this host
   ansible.builtin.command: pgrep -x pvectl
   register: pvectl_local_running
   changed_when: false
-  failed_when: false
+  failed_when: pvectl_local_running.rc not in [0, 1]
   check_mode: false
 
-- name: Reason not to replace pvectl
+# 入れ替えるときは、着いたノードの pvectl が pvectl_version と同じであること（rolling の引き継ぎは版が違うと断る。ノードを先に入れる）。
+# 版の文字列は install.yml と同じ形（`pvectl version <版>`、v なし）で、そのまま比べる。Renovate の PR のあと、bastion を先に流したときに止まる
+- name: Reason about the version on the PVE node
+  when: pvectl_offcluster_sync | bool and pvectl_offcluster_require_node_version | bool
   ansible.builtin.set_fact:
-    pvectl_in_use_reason: >-
-      {%- set ns = namespace(reasons=[]) -%}
-      {%- if pvectl_offcluster_sync | bool and pvectl_cluster_lock == 'present' -%}
-      {%- set ns.reasons = ns.reasons + ['/etc/pve/pvectl/maintenance.lock がある（pvectl status で確認）'] -%}
-      {%- endif -%}
-      {%- if pvectl_offcluster_sync | bool and pvectl_cluster_heartbeat_age != 'none'
-             and (pvectl_cluster_heartbeat_age == 'unknown'
-                  or (pvectl_cluster_heartbeat_age | string is match('^-?[0-9]+$')
-                      and pvectl_cluster_heartbeat_age | int <= pvectl_offcluster_heartbeat_max_age | int)) -%}
-      {%- set ns.reasons = ns.reasons + ['新しい heartbeat.json がある（' ~ pvectl_cluster_heartbeat_age ~ ' 秒前。ノードの間の rolling かもしれない）'] -%}
-      {%- endif -%}
-      {%- if pvectl_local_running.rc == 0 -%}
-      {%- set ns.reasons = ns.reasons + ['この bastion で pvectl のプロセスが動いている'] -%}
-      {%- endif -%}
-      {{ ('入れ替えない: ' ~ (ns.reasons | join(' / '))) if ns.reasons | length > 0 else '' }}
+    pvectl_extra_in_use_reason: >-
+      {{ '' if pvectl_cluster_node_version == ('pvectl version ' ~ pvectl_version)
+      else 'ssh で着いた PVE ノード（' ~ pvectl_cluster_reached ~ '）の pvectl が「' ~ pvectl_cluster_node_version
+      ~ '」で、pvectl_version（' ~ pvectl_version ~ '）と違う。3 ノードを先に入れる（docs/phase5.md）。外すには -e pvectl_offcluster_require_node_version=false' }}
+
+- name: Reason not to replace pvectl
+  ansible.builtin.import_tasks: in_use.yml
 
 - name: Install pvectl
   ansible.builtin.import_tasks: install.yml
@@ -203,12 +271,16 @@
 # --- 秘密情報 ---
 # /etc/pvectl/{token,kubeconfig,talosconfig}（0600 root）は手で置く（pvectl はノードでもそうしている）。
 # token は bastion 専用のもの（root@pam!pvectl-bastion）。ノードの token は複製しない。手順は docs/manual-ops.md
-# SOPS の変数（pvectl_offcluster_api_token）を渡したときだけ、ここで置く
+# SOPS の変数（pvectl_offcluster_api_token）を渡したときだけ、ここで置く。暗号化されたまま（ENC[）の値は置かない
 - name: API token is one line of USER@REALM!NAME=SECRET
   ansible.builtin.assert:
-    that: pvectl_offcluster_api_token | trim is match('^[^@\s]+@[^!\s]+![^=\s]+=[^\s]+$')
+    that:
+      - pvectl_offcluster_api_token | trim is match('^[^@\\s]+@[^!\\s]+![^=\\s]+=[^\\s]+$')
+      - pvectl_offcluster_api_token | trim is not match('^ENC\\[')
     # fail_msg に値は入れない（失敗時の出力にトークンが出ない）
-    fail_msg: "pvectl_offcluster_api_token は USER@REALM!NAME=SECRET の 1 行（pvesh create /access/users/root@pam/token/pvectl-bastion --privsep 0 が出す形）"
+    fail_msg: >-
+      pvectl_offcluster_api_token は USER@REALM!NAME=SECRET の 1 行（pvesh create /access/users/root@pam/token/pvectl-bastion --privsep 0 が出す形）。
+      SOPS で暗号化されたまま（ENC[ で始まる）のものは置かない（community.sops の vars プラグインが復号できているか確かめる）
     quiet: true
   when: pvectl_offcluster_api_token | length > 0
 
@@ -225,6 +297,7 @@
 - name: Secrets pvectl reads
   ansible.builtin.stat:
     path: "{{ pvectl_offcluster_dir }}/{{ item }}"
+    get_checksum: false
   loop: [token, kubeconfig, talosconfig]
   register: pvectl_secrets
 

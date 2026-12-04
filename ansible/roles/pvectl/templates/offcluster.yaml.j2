@@ -4,7 +4,7 @@ name: {{ pvectl_offcluster_name | to_json }}
 vmid: {{ pvectl_offcluster_vmid | int }}
 nodes:
 {% for node, ip in pvectl_offcluster_nodes | dictsort %}
-  {{ node }}: {{ ip | to_json }}
+  {{ node | to_json }}: {{ ip | to_json }}
 {% endfor %}
 state_dir: {{ pvectl_offcluster_state_dir | to_json }}
 pve_ca: {{ pvectl_offcluster_ca_path | to_json }}
