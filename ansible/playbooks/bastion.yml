@@ -1,0 +1,10 @@
+# HA 踏み台 VM（VMID 110 bastion、192.168.1.78）。IaC（Ansible、OpenTofu、kubectl など）の実行元
+# 通常は `ansible-playbook playbooks/bastion.yml`（bastion 自身から。--check --diff 対応）。
+# 全損後の再構築は scripts/bastion-bootstrap.sh（docs/recovery.md の「bastion の再作成」）。
+# ゲストの OS（Tailscale のリポジトリを引くため）を見るので、gather_facts は有効にしておく
+- name: IaC bastion
+  hosts: bastion
+  gather_facts: true
+  roles:
+    - { role: iac_tools, tags: [iac_tools] }
+    - { role: node_exporter, tags: [node_exporter] }

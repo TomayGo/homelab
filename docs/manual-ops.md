@@ -2,6 +2,18 @@
 
 手順書2章の「管理対象外」の項目は、手作業のまま残す。ここにはその手順だけを書く。
 
+## 運用の起点（bastion）
+
+Ansible、OpenTofu、kubectl などを流す起点は、HA の踏み台VM `bastion`（VMID 110、192.168.1.78、`root`でSSH）。pve-1に依存しないよう、HAのrule `bastion-prefer-pve-2`でpve-2を優先して動かす（`ansible/playbooks/ha.yml`）。
+
+- リポジトリは`/opt/homelab`にある（`scripts/bastion-bootstrap.sh`がcloneする）。作業は`cd /opt/homelab/ansible`や`cd /opt/homelab/tofu/proxmox`から行う
+- 入っているもの：`ansible-core`、Ansibleのコレクション（`/usr/share/ansible/collections`、`ansible/requirements.yml`と同じ版）、`/opt/iac-venv`（proxmoxer）、`kubectl`、`talosctl`、`tofu`、`sops`、`helm`、`kustomize`、`argocd`、`restic`、`ksops`、`age`、`tailscale`。構成は`ansible/playbooks/bastion.yml`（ロール`iac_tools`）。`gh`と`pvectl`は入れていない
+- 変更は、bastion自身に`cd /opt/homelab/ansible && ansible-playbook playbooks/bastion.yml -c local --check --diff`で確認してから本適用する（自分自身に流すので`-c local`）
+- 秘密情報は、bastionの上に手で置く（Repoには入れない。bastionはvzdumpの対象なので、下の秘密情報はバックアップのアーカイブにも入る。Google Drive側は`rclone crypt`で暗号化されている）：age鍵`~/.config/sops/age/keys.txt`、OpenTofuのstateパスフレーズ`~/.config/homelab/tofu-state-passphrase`。`tofu/proxmox/env.sh`と`tofu/talos/env.sh`は、このパスフレーズを読み込む
+- tailnetへの参加（`tailscale up`）とsshdの設定は、Ansibleで触らない。再作成したら手で行う
+- bastion（110）はvzdumpの対象（`backup-every3d`、下の「vzdumpの定期ジョブとGoogle Drive退避」）。vzdumpのアーカイブからも、Repoからも作り直せる（`docs/recovery.md`の「bastionの再作成」）
+- PVEのAPIの接続先は`proxmox_api_host`（`ansible/group_vars/all/proxmox.sops.yaml`）。pve-1が落ちているときは`docs/recovery.md`の「pve-1が落ちているとき」を見る
+
 ## /etc/pve（pmxcfs）
 
 - `/etc/pve`はpmxcfsがクラスタ全体で同期している。Ansibleやスクリプトで直接書き換えない
@@ -22,15 +34,15 @@
 # 1. PVE ストレージ local-stage の追加（クラスタで1回だけ）
 pvesm add dir local-stage --path /var/lib/vz-stage --content backup --prune-backups keep-last=1 --shared 0
 
-# 2. 定期ジョブ backup-every3d の設定（新規作成時。既存ジョブの切り替えは pvesh set /cluster/backup/backup-every3d ...）
+# 2. 定期ジョブ backup-every3d の設定（新規作成時。既存ジョブの切り替えは pvesh set /cluster/backup/backup-every3d --vmid 101,103,106,110,500 --comment ...）
 pvesh create /cluster/backup --id backup-every3d --schedule '*-*-1/3 10:00' \
-  --storage local-stage --vmid 101,103,106,500 --mode snapshot --compress zstd \
+  --storage local-stage --vmid 101,103,106,110,500 --mode snapshot --compress zstd \
   --prune-backups keep-last=1 --script /usr/local/sbin/vzdump-gdrive-hook.sh \
   --notes-template '{{guestname}}' \
-  --comment 'ap/mc/dtv/discordbots, every 3 days, local keep 1 + gdrive keep 3'
+  --comment 'ap/mc/dtv/bastion/discordbots, every 3 days, local keep 1 + gdrive keep 3'
 ```
 
-- 対象：101 dtv、103 ap、106 mc、500 discordbots。どれもRepoからは戻せない（ドライバのビルド、SoftEther VPNとZeroTierの状態、ワールドや録画のデータなど）
+- 対象：101 dtv、103 ap、106 mc、110 bastion、500 discordbots。bastion以外はRepoからは戻せない（ドライバのビルド、SoftEther VPNとZeroTierの状態、ワールドや録画のデータなど）。bastionはRepoから作り直せるが、手で置いたage鍵、tofuのstateパスフレーズ、`tailscale up`の状態を戻せるよう、対象に入れている
 - 対象外：Talos VM（201〜203）。OpenTofuとArgo CDで作り直せるうえ、PVCはVMのディスクではないのでvzdumpに入らない。CT903（旧NetBox）は2026-10-09に削除した
 - 日付が1、4、7、…、31日の10時に取る。31日のある月は、31日と翌月1日が続けて実行される
 - ローカル（`local-stage`）には直近1世代が残るため、通常のリストアはPVEのGUIからローカルNVMe速度でそのまま戻せる。HA対象の`vm:106`が別ノードへ移動した場合、旧ノードに残ったアップロード済みローカル世代は`pve-gdrive-upload.sh`が自動で掃除する
@@ -109,7 +121,7 @@ JR在来線デジタル列車無線の受信用。RTL-SDR Blog V4L（USB `0bda:2
 - 録音は、通話ごとのWAVが確定したところで、jr-radioが1分ごとにOgg Opus（16 kbps、約1/8）に変換してWAVを消す。再生は受信画面の「録音を聴く」（`recordings.html`）から。同じページの「データ波」タブで、録音に残したデータ電文（`data-messages.jsonl`）をセッションをまたいで遡れる。PVCの中身を外へ持ち出さない（電波法59条）
 - 復調の比較用に、中継が流れているIQをそのまま保存できる。LXCの中で`systemctl kill -s USR1 --kill-whom=main rtl_tcp_relay`を実行すると、300秒（`rtl_tcp_relay_capture_seconds`）だけ`/var/lib/private/rtl_tcp_relay/iq-<UTC>.cu8`に書く。同名の`.json`に、そのときの周波数、サンプルレート、ゲインが残る。途中で止めるときは`USR2`。236 kspsで1分あたり約28 MB、空きが512 MBを割りそうなら始めない。受信は止まらない。jr-receiverの`decode-wave`で読むには、jr-radio-webの`scripts/cu8-to-wav.py`でfloat32のWAVにする（`CENTER_HZ`は`.json`の`frequency_hz`）。受信内容なので、比較が終わったら、LXCの中のファイルも持ち出したコピーも消す（電波法59条）
 - rtl_tcpは、クライアントがつながっている間はSIGTERMで終わらない。そのため、ユニットの`TimeoutStopSec`を5秒にしてある（既定のままだと、`systemctl restart`に90秒かかる）
-- rtl_tcpには認証がなく、同時に1クライアントしかつながらない。LXCのnftablesで、k8sノード（.82〜.84）とpve-1以外からの接続を落としている（受信内容を外に出さないため。電波法59条）
+- rtl_tcpには認証がなく、同時に1クライアントしかつながらない。LXCのnftablesで、k8sノード（.82〜.84）、pve-1、bastion（.78）以外からの接続を落としている（受信内容を外に出さないため。電波法59条）
 
 ## ceph-csi-operatorのアップグレード
 

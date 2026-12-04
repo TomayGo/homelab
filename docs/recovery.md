@@ -9,7 +9,7 @@
 - Googleアカウント（2段階認証手段を含む）と`rclone crypt`のパスフレーズ2種（`ansible/group_vars/pve/gdrive.sops.yaml`をage鍵で復号しても取り出せるが、パスワードマネージャにも独立保管しておく）
 - GitHubの認証情報（`TomayGo/homelab`をcloneするため）
 - vzdump：Google Driveの`proxmox-vzdump/dump/`（`rclone crypt`で暗号化済み。通常時は各ノードの`local-stage` `/var/lib/vz-stage/dump/`にも直近1世代がある）
-  - 定期ジョブ`backup-every3d`で、101、103、106、500を3日ごとに取っている（ローカル1世代＋Google Drive 3世代。`docs/manual-ops.md`）。Talos VMは取っていない
+  - 定期ジョブ`backup-every3d`で、101、103、106、110、500を3日ごとに取っている（ローカル1世代＋Google Drive 3世代。`docs/manual-ops.md`）。Talos VMは取っていない
 
 ## 手順
 
@@ -38,6 +38,52 @@ kubectl apply -f k8s/bootstrap/root.yaml
 
 - Argo CDの管理に移したら、Helmのrelease Secret（`owner=helm`）は残さない（`helm install`したargocdの分は消す）
 - ceph-csiは、`k8s/apps/ceph-csi/manifests/csi-rbd-secret.enc.yaml`のCephユーザー（`client.k8s`）が新しいCephに存在しないと動かない。手順2で同じ名前のユーザーを作り、鍵をSOPSのファイルに書き戻す
+
+## bastionの再作成
+
+bastion（VM 110、192.168.1.78）は、通常運用でAnsible、OpenTofu、kubectlを流す起点（`docs/manual-ops.md`の「運用の起点」）。vzdump（`backup-every3d`）の対象でもあるが、通常はRepoから作り直す（手で置く秘密情報はvzdumpのアーカイブから戻せる）。上の手順1〜3は、手元のPC（Ansible、sops、age鍵）から行ってよい。bastionは、PVEクラスタとCephが戻った（手順2）あとに作る。
+
+```sh
+# 1. pve-2（置き場所の記録は ansible/vars/guests.yml）でVMを作る。ディスクはHA用に共有のceph-pool。
+#    Debian（genericcloud）のイメージは、取得元と版を確かめてから使う。net0のMACは作成後に控えて、ansible/vars/guests.ymlに足す
+qm create 110 --name bastion --memory 2048 --balloon 0 --cores 2 --cpu host --ostype l26 \
+  --scsihw virtio-scsi-single --agent enabled=1 --onboot 1 --serial0 socket --vga serial0 \
+  --net0 virtio,bridge=vmbr0
+qm importdisk 110 /var/lib/vz/template/iso/<debian-genericcloud>.qcow2 ceph-pool
+qm set 110 --scsi0 ceph-pool:vm-110-disk-0 --boot order=scsi0 --ide2 ceph-pool:cloudinit \
+  --ipconfig0 ip=192.168.1.78/24,gw=192.168.1.1 --nameserver 192.168.1.1 --sshkeys <公開鍵のファイル>
+qm resize 110 scsi0 20G
+qm start 110
+
+# 2. bastion（root）で、再構築スクリプトを取得して実行する。中身を確かめてから実行する
+ssh root@192.168.1.78
+curl -fsSLO https://raw.githubusercontent.com/TomayGo/homelab/main/scripts/bastion-bootstrap.sh
+less bastion-bootstrap.sh
+bash bastion-bootstrap.sh            # apt で ansible-core と git → /opt/homelab に clone → playbooks/bastion.yml を -c local で実行
+```
+
+- 続けて、手で行うこと：`tailscale up`、age鍵と`tofu-state-passphrase`の配置（`docs/manual-ops.md`の「運用の起点」）。そのあとHAに戻す：`cd /opt/homelab/ansible && ansible-playbook playbooks/ha.yml`（`vm:110`とrule `bastion-prefer-pve-2`）と`playbooks/guests.yml --check --diff`（VM 110の設定の差）
+- `/etc/hosts`の固定エントリ（pve-1〜3、ap、mc、dtv、sdr）と`/root/.ssh/config`のHost設定は`bastion.yml`が書く。PVEのcloud-initは`manage_etc_hosts: true`で`/etc/hosts`を起動のたびに作り直す（`cloud.cfg.d`では切れない）ので、`/etc/cloud/templates/hosts.debian.tmpl`にも同じブロックを入れている
+- 取り込んだバイナリはSHA256つきで固定している（`ansible/roles/iac_tools/defaults/main.yml`）。Renovateは追わない。上げるときは版とSHA256を一緒に書き換える
+
+## pve-1が落ちているとき
+
+PVEのAPIは、クラスタのどのノードでも同じ（pve-1は既定の接続先というだけ）。pve-1が落ちている間は、接続先を別のノード（例：pve-2の192.168.1.80）に切り替える。クォーラム（3台中2台）が必要。
+
+```sh
+# Ansible（playbooks/ha.yml、guests.yml）：接続先をその場で上書きする。sopsの値は書き換えない
+cd /opt/homelab/ansible
+ansible-playbook playbooks/ha.yml -e proxmox_api_host=192.168.1.80
+
+# OpenTofu（tofu/proxmox）：env.shを読み込んだあとに、接続先だけ上書きする
+cd /opt/homelab/tofu/proxmox
+source env.sh
+export PROXMOX_VE_ENDPOINT=https://192.168.1.80:8006/
+```
+
+- 長く続く場合は、`ansible/group_vars/all/proxmox.sops.yaml`の`proxmox_api_host`と、`tofu/proxmox/proxmox-token.enc.yaml`の`proxmox_api_endpoint`を`sops`で書き換えてコミットする。pve-1が戻ったら元に戻す
+- `playbooks/pve.yml`を流す対象（`--limit`）も、落ちているノードを外す。落ちている間は、`tofu apply`とAnsibleの本適用を行わない（`docs/manual-ops.md`の「PVEとカーネルのアップグレード」と同じ）
+- bastion自身がpve-1の上で動いている場合は、HAが`bastion-prefer-pve-2`に従ってpve-2またはpve-3で起動し直す
 
 ## PVCのバックアップから戻す
 

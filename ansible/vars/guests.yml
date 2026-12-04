@@ -1,6 +1,7 @@
 # 一点物のゲストの定義（手順書 6-1）。playbooks/guests.yml が、ここにある項目だけを現状と比べ、違う項目だけを API で更新する
 # 管理しない項目：ディスク（scsi*, rootfs, efidisk*, unused*）、パススルー（hostpci*, usb*, dev*）、smbios1, vmgenid, meta
 # Talos VM（201〜203）は tofu/proxmox で管理する
+# node は作成時の置き場所の記録。playbooks/guests.yml はクラスタ全体から VMID で探すので、HA で移っても追従する
 guests:
 - vmid: 103
   node: pve-1
@@ -79,3 +80,24 @@ guests:
     nameserver: 192.168.1.92
     net0: name=eth0,bridge=vmbr0,gw=192.168.1.1,hwaddr=BC:24:11:86:21:17,ip=192.168.1.86/24,type=veth
     ostype: debian
+# HA 踏み台 VM（playbooks/bastion.yml、docs/recovery.md）。HA の rule は playbooks/ha.yml（pve-2 優先）
+# net0（MAC）と boot は、作成した VM 110 の実値（qm config 110、2026-12-04）。agent は API が返す形（enabled=1）で書く（1 と書くと毎回 drift になる）。
+# sockets は実 VM では未設定（既定の 1）なので書かない
+# ide2（cloud-init）、ciuser、sshkeys、ipconfig0、nameserver は管理しない（作成時だけ使い、あとは手で変えない）
+- vmid: 110
+  node: pve-2
+  type: qemu
+  config:
+    name: bastion
+    cores: 2
+    cpu: host
+    memory: 2048
+    balloon: 0
+    agent: enabled=1
+    onboot: 1
+    ostype: l26
+    scsihw: virtio-scsi-single
+    serial0: socket
+    vga: serial0
+    boot: order=scsi0
+    net0: virtio=BC:24:11:81:CB:0C,bridge=vmbr0

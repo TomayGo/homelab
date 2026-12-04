@@ -12,8 +12,9 @@ rtl_tcp_backend_port: 1241
 # 中継の IQ 保存（SIGUSR1）の長さ。236 ksps で 1 分あたり約 28 MB
 rtl_tcp_relay_capture_seconds: 300
 
-# rtl_tcp に接続してよい送信元。k8s の Pod は Talos ノードの LAN アドレスで出てくる。pve-1 は確認用
+# rtl_tcp に接続してよい送信元。k8s の Pod は Talos ノードの LAN アドレスで出てくる。pve-1 と bastion（.78）は確認用
 rtl_tcp_allowed_sources:
+  - 192.168.1.78
   - 192.168.1.79
   - 192.168.1.82
   - 192.168.1.83
