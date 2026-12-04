@@ -15,6 +15,12 @@
     cache_valid_time: 3600
 
 # --- Tailscale（公式リポジトリ）---
+- name: Installed Tailscale apt keyring
+  ansible.builtin.stat:
+    path: "{{ iac_tools_tailscale_keyring }}"
+  register: iac_tools_tailscale_keyring_stat
+
+# get_url は check mode だとダウンロードしないので、ファイルがあっても必ず changed になる。あるときは check mode では飛ばす
 - name: Tailscale apt keyring
   ansible.builtin.get_url:
     url: "{{ iac_tools_tailscale_repo_base }}/{{ ansible_facts.distribution_release }}.noarmor.gpg"
@@ -22,6 +28,7 @@
     owner: root
     group: root
     mode: "0644"
+  when: not (ansible_check_mode and iac_tools_tailscale_keyring_stat.stat.exists)
   notify: Update apt cache
 
 - name: Tailscale apt repository
