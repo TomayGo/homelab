@@ -7,12 +7,37 @@
 Ansible、OpenTofu、kubectl などを流す起点は、HA の踏み台VM `bastion`（VMID 110、192.168.1.78、`root`でSSH）。pve-1に依存しないよう、HAのrule `bastion-prefer-pve-2`でpve-2を優先して動かす（`ansible/playbooks/ha.yml`）。
 
 - リポジトリは`/opt/homelab`にある（`scripts/bastion-bootstrap.sh`がcloneする）。作業は`cd /opt/homelab/ansible`や`cd /opt/homelab/tofu/proxmox`から行う
-- 入っているもの：`ansible-core`、Ansibleのコレクション（`/usr/share/ansible/collections`、`ansible/requirements.yml`と同じ版）、`/opt/iac-venv`（proxmoxer）、`kubectl`、`talosctl`、`tofu`、`sops`、`helm`、`kustomize`、`argocd`、`restic`、`ksops`、`age`、`tailscale`。構成は`ansible/playbooks/bastion.yml`（ロール`iac_tools`）。`gh`と`pvectl`は入れていない
+- 入っているもの：`ansible-core`、Ansibleのコレクション（`/usr/share/ansible/collections`、`ansible/requirements.yml`と同じ版）、`/opt/iac-venv`（proxmoxer）、`kubectl`、`talosctl`、`tofu`、`sops`、`helm`、`kustomize`、`argocd`、`restic`、`ksops`、`age`、`tailscale`。構成は`ansible/playbooks/bastion.yml`（ロール`iac_tools`、`node_exporter`、`pvectl`）。`gh`は入れていない。`pvectl`はv0.3.0から入れる（下の「pvectl（bastionから動かす）」）
 - 変更は、bastion自身に`cd /opt/homelab/ansible && ansible-playbook playbooks/bastion.yml -c local --check --diff`で確認してから本適用する（自分自身に流すので`-c local`）
 - 秘密情報は、bastionの上に手で置く（Repoには入れない。bastionはvzdumpの対象なので、下の秘密情報はバックアップのアーカイブにも入る。Google Drive側は`rclone crypt`で暗号化されている）：age鍵`~/.config/sops/age/keys.txt`、OpenTofuのstateパスフレーズ`~/.config/homelab/tofu-state-passphrase`。`tofu/proxmox/env.sh`と`tofu/talos/env.sh`は、このパスフレーズを読み込む
 - tailnetへの参加（`tailscale up`）とsshdの設定は、Ansibleで触らない。再作成したら手で行う
 - bastion（110）はvzdumpの対象（`backup-every3d`、下の「vzdumpの定期ジョブとGoogle Drive退避」）。vzdumpのアーカイブからも、Repoからも作り直せる（`docs/recovery.md`の「bastionの再作成」）
 - PVEのAPIの接続先は`proxmox_api_host`（`ansible/group_vars/all/proxmox.sops.yaml`）。pve-1が落ちているときは`docs/recovery.md`の「pve-1が落ちているとき」を見る
+
+## pvectl（bastionから動かす）
+
+`pvectl` v0.3.0から、bastion（PVEノードの外）で`rolling reboot|upgrade cluster`などを最後まで動かせる（off-cluster。設計と挙動は`TomayGo/pvectl`のREADME）。PVE 3ノードの`pvectl`と`/etc/pvectl/*`は、bastionやCephが止まったときの非常口として今までどおり残す。
+
+- 入れ方：`cd /opt/homelab/ansible && ansible-playbook playbooks/bastion.yml -c local --tags pvectl --check --diff`で確かめてから本適用する。ロール`pvectl`（`pvectl_role: offcluster`）が、バイナリ、`/etc/pvectl/offcluster.yaml`、クラスタCAの写し（`pve-root-ca.pem`）、3ノードのホスト鍵（`ssh_known_hosts`）を置く。CAとホスト鍵は、bastionから`ssh`を1回実行してpmxcfs（`/etc/pve`）から読む（bastionの`~/.ssh/known_hosts`で確認済みのノードだけに入る）。ノードが1台落ちていても、残りの1台から読めればよい
+- 入れ替えを断る条件：クラスタに`maintenance.lock`がある、新しい`heartbeat.json`（120秒以内）がある、bastionで`pvectl`が動いている。いずれも、版が違うときだけ見る。止まったときは`pvectl status`と`pvectl doctor`で確かめる
+- 順序：3ノードを先に入れ（`docs/phase5.md`の手順。`pvectl --version`が3台で揃ってから）、そのあとbastionへ`--tags pvectl`で入れる。Renovateが追う`pvectl_version`は1つで、両方に効く。リリース前の版は、ダウンロードが404で失敗し、何も置き換わらない
+- 実行は`tmux`の中で行う：`ssh root@bastion` → `tmux new -A -s pvectl` → `pvectl rolling reboot cluster`。端末が切れても、動いているノードは完了する。`tmux`の外では、AP（`provides_network`のゲスト）を含むノードを`preflight`が断る。`shutdown cluster`と`start cluster`はbastionでは断られる（Cephを凍結するため）ので、ノードで実行する（`ssh root@192.168.1.79`のようにIPで入る）
+- 中断からの復旧は2段：`pvectl resume`（止まったノード1台を完走させる）→ `pvectl rolling reboot|upgrade cluster`（残りのノード）。ノード側から`resume` / `abort`してもよい（同じ`/etc/pve/pvectl`を見る）
+- 手で置く秘密情報（Repoに入れない。`/etc/pvectl`は`0700`、ファイルは`0600 root`。bastionはvzdumpの対象なので、アーカイブにも入る。上の「運用の起点」のage鍵などと同じ扱い）
+  - `/etc/pvectl/token`：bastion専用のAPIトークン`root@pam!pvectl-bastion`。ノードの`token`は複製しない。**トークンの値は作成時に1回しか表示されない**ので、人がPVEノードで作り、その場でbastionに置く
+
+    ```sh
+    # PVEノード（root）で。--privsep 0 はノードの pvectl のトークンと同じ。表示された value を控える
+    pvesh create /access/users/root@pam/token/pvectl-bastion --privsep 0
+    # bastion（root）で。値を端末の履歴に残さないよう read で受ける。ファイルの中身は1行の USER@REALM!NAME=SECRET
+    read -rs T && install -m 0600 /dev/null /etc/pvectl/token && printf '%s\n' "root@pam!pvectl-bastion=$T" > /etc/pvectl/token; unset T
+    ```
+
+    SOPSで渡すこともできる（任意。変数があれば`bastion.yml`が`/etc/pvectl/token`を書く）：`ansible/group_vars/bastion/pvectl.sops.yaml`に`pvectl_offcluster_api_token: root@pam!pvectl-bastion=<value>`を`sops`で暗号化して置く（`.sops.yaml`の`ansible/.*\.sops\.ya?ml$`にあたる）。bootstrap（`-i 'bastion,'`、`ANSIBLE_VARS_ENABLED=host_group_vars`）は暗号化した変数を読まないので、再作成の直後は手で置く
+  - `/etc/pvectl/kubeconfig`、`/etc/pvectl/talosconfig`：今のノードの`/etc/pvectl/`と同じ内容を、同じ出所から人が置く（このリポジトリは中身を扱わない）
+  - 置いていないものは、`bastion.yml --tags pvectl`の出力に「手で置く」と出る
+- SSHは、bastionの既存のrootの鍵（3ノードの`authorized_keys`（pmxcfsで共有）にすでに入っている）を使う。別の鍵に分けるときは`pvectl_offcluster_ssh_identity_file`。ADR-0006のVLAN移行でIPが変わるので、`pvectl_offcluster_nodes`も合わせて変える
+- ノードのIPは`ansible/roles/pvectl/defaults/main.yml`の`pvectl_offcluster_nodes`（`iac_tools_hosts`の`pve-1`〜`pve-3`と同じ値。ずれると`bastion.yml`が失敗する）。`pvectl`は、ノードの`/etc/pve/pvectl/config.yaml`の`lan_ip`と一致しないと拒否する
 
 ## /etc/pve（pmxcfs）
 

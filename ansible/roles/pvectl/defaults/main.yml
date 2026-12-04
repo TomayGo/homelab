@@ -1,1 +1,50 @@
-pvectl_version: "0.2.9"
+# 版は 1 つだけ。pve.yml（3 ノード）と bastion.yml（off-cluster）の両方に効く。Renovate が追う（renovate.json の正規表現は次の 1 行の書式に依存する）。
+# チェックサムはリポジトリに固定しない。tasks/install.yml がリリースの SHA256SUMS を取得して検証する
+pvectl_version: "0.3.0"
+
+# node: PVE ノード（pve.yml）。offcluster: HA 踏み台 VM bastion（bastion.yml、`pvectl_role: offcluster` を role の変数で渡す）
+pvectl_role: node
+
+# off-cluster（offcluster.yaml の設定項目）は、TomayGo/pvectl の internal/hostctx/offcluster.go の Settings と同じ名前・既定値。
+# pvectl は未知のキーを拒否する（KnownFields）ので、テンプレートに書けるのはそこにあるキーだけ
+# off-cluster で動くのは 0.3.0 から。これより古い版を bastion に入れない（tasks/offcluster.yml が確かめる）
+pvectl_offcluster_min_version: "0.3.0"
+
+# false にすると、PVE ノードへの ssh を一切しない（クラスタの状態の確認、CA と known_hosts の取得を飛ばす）。
+# scripts/bastion-bootstrap.sh が -e で渡す。再作成直後は bastion の鍵が PVE に登録されておらず、ホスト鍵も未確認なので ssh できない
+# -e の値は文字列になるので、使う側は必ず | bool を通す
+pvectl_offcluster_sync: true
+
+pvectl_offcluster_name: bastion
+# guests.yml の vmid: 110 と同じ値（bastion.yml は guests.yml を読まないので、ここに置く）
+pvectl_offcluster_vmid: 110
+# iac_tools_hosts の pve-1〜3 と同じ値。pvectl はこれと、ノードの /etc/pve/pvectl/config.yaml の lan_ip が一致しないと拒否する。
+# bootstrap（-i 'bastion,'）や --tags pvectl でも見えるよう、このロール自身の既定値にしてある（ずれは tasks/offcluster.yml が assert で検出する）
+pvectl_offcluster_nodes:
+  pve-1: 192.168.1.79
+  pve-2: 192.168.1.80
+  pve-3: 192.168.1.81
+
+# bastion 側のファイル。offcluster.yaml の pve_ca / ssh.known_hosts と、Ansible が置く場所を同じ変数にしてある
+pvectl_offcluster_dir: /etc/pvectl
+pvectl_offcluster_ca_path: "{{ pvectl_offcluster_dir }}/pve-root-ca.pem"
+pvectl_offcluster_known_hosts_path: "{{ pvectl_offcluster_dir }}/ssh_known_hosts"
+# ノード側の状態ディレクトリ（pmxcfs）。pvectl の既定値と同じ
+pvectl_offcluster_state_dir: /etc/pve/pvectl
+
+pvectl_offcluster_ssh_user: root
+# 空なら ssh の既定の鍵（bastion の /root/.ssh/id_ed25519。すでに PVE の authorized_keys に入っている）
+pvectl_offcluster_ssh_identity_file: ""
+pvectl_offcluster_ssh_connect_timeout: 10s
+pvectl_offcluster_ssh_op_timeout: 30s
+pvectl_offcluster_require_detached_for_network_guests: true
+pvectl_offcluster_trusted_sources: []
+pvectl_offcluster_heartbeat_interval: 30s
+
+# 実行中かどうかの判定。pvectl の DefaultHeartbeatMaxAge（4 × 30 秒）と同じ。経過時間は PVE ノード側の時計で測る
+pvectl_offcluster_heartbeat_max_age: 120
+
+# 任意。bastion 専用の API トークン（root@pam!pvectl-bastion）の 1 行（`USER@REALM!NAME=SECRET`）。
+# 空なら /etc/pvectl/token を触らない（手で置く運用が基本。docs/manual-ops.md）。SOPS で渡すときは
+# group_vars/bastion/ の *.sops.yaml に置く。bootstrap は暗号化した変数を読まないので、再作成直後は空のまま通る
+pvectl_offcluster_api_token: ""

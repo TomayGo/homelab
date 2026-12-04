@@ -1,0 +1,19 @@
+# PVE ノード。入れ替えを断る条件は今までと同じ（maintenance.lock があること）
+# rolling の引き継ぎは peer の --version が同じでないと断るので、実行中に入れ替えない
+- name: No pvectl run is in progress
+  ansible.builtin.stat:
+    path: /etc/pve/pvectl/maintenance.lock
+  register: pvectl_lock
+
+- name: Reason not to replace pvectl
+  ansible.builtin.set_fact:
+    pvectl_in_use_reason: "/etc/pve/pvectl/maintenance.lock があるので入れ替えない（pvectl status で確認）"
+  when: pvectl_lock.stat.exists
+
+- name: Nothing is in the way of replacing pvectl
+  ansible.builtin.set_fact:
+    pvectl_in_use_reason: ""
+  when: not pvectl_lock.stat.exists
+
+- name: Install pvectl
+  ansible.builtin.import_tasks: install.yml

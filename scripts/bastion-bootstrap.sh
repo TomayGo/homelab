@@ -5,10 +5,13 @@
 # やること:
 #   1. apt で ansible-core と git を入れる（ここまでは Ansible の外）
 #   2. このリポジトリを clone（あれば fast-forward で更新）
-#   3. playbooks/bastion.yml を自分自身に（-c local）流す。コレクション、IaC のツール、node_exporter はここで入る
+#   3. playbooks/bastion.yml を自分自身に（-c local）流す。コレクション、IaC のツール、node_exporter、pvectl はここで入る
+#      再作成直後は PVE へ ssh できない（bastion の鍵が authorized_keys にない。ホスト鍵も未確認）ので、pvectl は
+#      -e pvectl_offcluster_sync=false でバイナリと offcluster.yaml だけを置く。CA と known_hosts は、鍵とホスト鍵を登録したあとで
+#      ansible-playbook playbooks/bastion.yml -c local --tags pvectl を流して取る（docs/recovery.md）
 #
 # 環境変数（省略可）: REPO_URL、HOMELAB_DIR（既定 /opt/homelab）、HOMELAB_BRANCH（既定 main）
-# 引数はそのまま ansible-playbook に渡す（例: --check --diff）
+# 引数はそのまま ansible-playbook に渡す（例: --check --diff）。-e pvectl_offcluster_sync=true を渡せば、あとの引数が優先される
 set -euo pipefail
 
 repo_url="${REPO_URL:-https://github.com/TomayGo/homelab.git}"
@@ -36,4 +39,4 @@ cd "$dest/ansible"
 # community.sops はこのあとで入るので、最初の実行では vars プラグインを host_group_vars だけにする
 # （bastion.yml は暗号化した変数を使わない）。-i 'bastion,' はインラインの inventory で、hosts.yml を読まない
 ANSIBLE_VARS_ENABLED=host_group_vars \
-  ansible-playbook -c local -i 'bastion,' playbooks/bastion.yml "$@"
+  ansible-playbook -c local -i 'bastion,' -e pvectl_offcluster_sync=false playbooks/bastion.yml "$@"

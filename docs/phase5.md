@@ -32,6 +32,7 @@ pvectlは2026-10-21に追加した（それまでは`/root/pvectl`でビルド�
 2. 戻せるようにするため、3台で`cp -p /usr/local/bin/pvectl /usr/local/bin/pvectl.<今の版>.bak`を取る（ロールは古いバイナリを残さない）
 3. `ansible-playbook playbooks/pve.yml --tags pvectl`で本適用する。`--limit`は付けず、3台を続けて入れ替える。3台を同じバージョンに揃えないと、rollingの引き継ぎが動かない
 4. 3台で`pvectl --version`が揃ったことを確かめる
+5. （v0.3.0以降）bastionにも同じ版を入れる。3台が先、bastionが後。bastion（`ssh root@bastion`）で`cd /opt/homelab/ansible && ansible-playbook playbooks/bastion.yml -c local --tags pvectl --check --diff`で確かめてから、`--check --diff`を外して本適用する。bastionでの使い方、手で置く秘密情報（`pvectl-bastion`のAPIトークンなど）は`docs/manual-ops.md`の「pvectl（bastionから動かす）」
 
 - unitは3つとも、すでに`Restart=always`になっている（手順書の`Restart=on-failure`より強い設定）
 - 管理対象外にしたもの

@@ -63,6 +63,12 @@ bash bastion-bootstrap.sh            # apt で ansible-core と git → /opt/hom
 ```
 
 - 続けて、手で行うこと：`tailscale up`、age鍵と`tofu-state-passphrase`の配置（`docs/manual-ops.md`の「運用の起点」）。そのあとHAに戻す：`cd /opt/homelab/ansible && ansible-playbook playbooks/ha.yml`（`vm:110`とrule `bastion-prefer-pve-2`）と`playbooks/guests.yml --check --diff`（VM 110の設定の差）
+- pvectl（bastionから動かす）は、bootstrapが`-e pvectl_offcluster_sync=false`で流すので、バイナリと`/etc/pvectl/offcluster.yaml`だけが入る。再作成直後は、bastionの鍵が3ノードの`authorized_keys`になく、ホスト鍵も未確認で、PVEへ`ssh`できないため。CAとホスト鍵の写しがない間、`pvectl`は設定の検証で断る（安全側）。続けて次を行う
+  1. bastionの新しいrootの公開鍵（`/root/.ssh/id_ed25519.pub`。なければ`ssh-keygen -t ed25519`で作る）を、PVEノードの`/etc/pve/priv/authorized_keys`（クラスタで共有）に登録する
+  2. bastionから`ssh root@192.168.1.79`（`.80`、`.81`も）で入り、ホスト鍵の指紋を人が確かめて`~/.ssh/known_hosts`に入れる
+  3. `cd /opt/homelab/ansible && ansible-playbook playbooks/bastion.yml -c local --tags pvectl`（CAとホスト鍵の写しを置く）
+  4. bastion専用のAPIトークン`pvectl-bastion`、`kubeconfig`、`talosconfig`を`/etc/pvectl/`に置く（`docs/manual-ops.md`の「pvectl（bastionから動かす）」）。vzdumpのアーカイブから戻した場合は、これらも戻っている
+  5. `pvectl status`と`pvectl doctor`で確かめる
 - `/etc/hosts`の固定エントリ（pve-1〜3、ap、mc、dtv、sdr）と`/root/.ssh/config`のHost設定は`bastion.yml`が書く。PVEのcloud-initは`manage_etc_hosts: true`で`/etc/hosts`を起動のたびに作り直す（`cloud.cfg.d`では切れない）ので、`/etc/cloud/templates/hosts.debian.tmpl`にも同じブロックを入れている
 - 取り込んだバイナリはSHA256つきで固定している（`ansible/roles/iac_tools/defaults/main.yml`）。Renovateは追わない。上げるときは版とSHA256を一緒に書き換える
 

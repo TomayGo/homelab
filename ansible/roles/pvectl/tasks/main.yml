@@ -1,37 +1,20 @@
 # ソースは TomayGo/pvectl。タグを push すると GitHub Actions がリリースにバイナリと SHA256SUMS を載せる
-- name: Installed pvectl version
-  ansible.builtin.command: /usr/local/bin/pvectl --version
-  register: pvectl_installed
-  changed_when: false
-  failed_when: false
-  check_mode: false
+# pvectl_role で 2 系統に分ける。どちらも入れ替えの前に「いま pvectl が動いていないか」を確かめ（pvectl_in_use_reason）、
+# 同じ install.yml でバイナリを入れる。
+#   node       PVE ノード（pve.yml）。非常口として、ノードの中で動かす（今までと同じ）
+#   offcluster HA 踏み台 VM bastion（bastion.yml）。ノードの外から ssh と API でクラスタを動かす
+- name: Known pvectl_role
+  ansible.builtin.assert:
+    that: pvectl_role in ['node', 'offcluster']
+    fail_msg: "pvectl_role は node か offcluster（今は {{ pvectl_role }}）"
+    quiet: true
 
-- name: Install pvectl {{ pvectl_version }}
-  when: pvectl_installed.stdout != "pvectl version " + pvectl_version
-  block:
-    # rolling の引き継ぎは peer の --version が同じでないと断るので、実行中に入れ替えない
-    - name: No pvectl run is in progress
-      ansible.builtin.stat:
-        path: /etc/pve/pvectl/maintenance.lock
-      register: pvectl_lock
+# import_tasks（静的）にする。include_tasks（動的）だと、bastion.yml / pve.yml の `--tags pvectl` が、
+# 読み込んだ先のタスクに及ばない（タグは include 自身にしか付かない）
+- name: pvectl on a PVE node
+  ansible.builtin.import_tasks: node.yml
+  when: pvectl_role == 'node'
 
-    - name: Refuse to replace pvectl during maintenance
-      ansible.builtin.fail:
-        msg: "/etc/pve/pvectl/maintenance.lock があるので入れ替えない（pvectl status で確認）"
-      when: pvectl_lock.stat.exists
-
-    - name: Download pvectl {{ pvectl_version }}
-      ansible.builtin.get_url:
-        url: "https://github.com/TomayGo/pvectl/releases/download/v{{ pvectl_version }}/pvectl"
-        checksum: "sha256:https://github.com/TomayGo/pvectl/releases/download/v{{ pvectl_version }}/SHA256SUMS"
-        dest: /usr/local/bin/pvectl
-        owner: root
-        group: root
-        mode: "0755"
-        force: true
-
-# 補完スクリプトはバイナリの __complete を呼ぶだけなので、バージョンが変わっても作り直さなくてよい
-- name: bash completion for pvectl
-  ansible.builtin.shell: /usr/local/bin/pvectl completion bash > /usr/share/bash-completion/completions/pvectl
-  args:
-    creates: /usr/share/bash-completion/completions/pvectl
+- name: pvectl on the off-cluster host
+  ansible.builtin.import_tasks: offcluster.yml
+  when: pvectl_role == 'offcluster'
