@@ -9,9 +9,9 @@ Ansible、OpenTofu、kubectl などを流す起点は、HA の踏み台VM `basti
 - リポジトリは`/opt/homelab`にある（`scripts/bastion-bootstrap.sh`がcloneする）。作業は`cd /opt/homelab/ansible`や`cd /opt/homelab/tofu/proxmox`から行う
 - 入っているもの：`ansible-core`、Ansibleのコレクション（`/usr/share/ansible/collections`、`ansible/requirements.yml`と同じ版）、`/opt/iac-venv`（proxmoxer）、`kubectl`、`talosctl`、`tofu`、`sops`、`helm`、`kustomize`、`argocd`、`restic`、`ksops`、`age`、`tailscale`。構成は`ansible/playbooks/bastion.yml`（ロール`iac_tools`）。`gh`と`pvectl`は入れていない
 - 変更は、bastion自身に`cd /opt/homelab/ansible && ansible-playbook playbooks/bastion.yml -c local --check --diff`で確認してから本適用する（自分自身に流すので`-c local`）
-- 秘密情報は、bastionの上に手で置く（Repoにも、vzdumpにも入れない）：age鍵`~/.config/sops/age/keys.txt`、OpenTofuのstateパスフレーズ`~/.config/homelab/tofu-state-passphrase`。`tofu/proxmox/env.sh`と`tofu/talos/env.sh`は、このパスフレーズを読み込む
+- 秘密情報は、bastionの上に手で置く（Repoには入れない。bastionはvzdumpの対象なので、下の秘密情報はバックアップのアーカイブにも入る。Google Drive側は`rclone crypt`で暗号化されている）：age鍵`~/.config/sops/age/keys.txt`、OpenTofuのstateパスフレーズ`~/.config/homelab/tofu-state-passphrase`。`tofu/proxmox/env.sh`と`tofu/talos/env.sh`は、このパスフレーズを読み込む
 - tailnetへの参加（`tailscale up`）とsshdの設定は、Ansibleで触らない。再作成したら手で行う
-- bastionはvzdumpの対象外。Repoから作り直せる（`docs/recovery.md`の「bastionの再作成」）
+- bastion（110）はvzdumpの対象（`backup-every3d`、下の「vzdumpの定期ジョブとGoogle Drive退避」）。vzdumpのアーカイブからも、Repoからも作り直せる（`docs/recovery.md`の「bastionの再作成」）
 - PVEのAPIの接続先は`proxmox_api_host`（`ansible/group_vars/all/proxmox.sops.yaml`）。pve-1が落ちているときは`docs/recovery.md`の「pve-1が落ちているとき」を見る
 
 ## /etc/pve（pmxcfs）
@@ -34,16 +34,16 @@ Ansible、OpenTofu、kubectl などを流す起点は、HA の踏み台VM `basti
 # 1. PVE ストレージ local-stage の追加（クラスタで1回だけ）
 pvesm add dir local-stage --path /var/lib/vz-stage --content backup --prune-backups keep-last=1 --shared 0
 
-# 2. 定期ジョブ backup-every3d の設定（新規作成時。既存ジョブの切り替えは pvesh set /cluster/backup/backup-every3d ...）
+# 2. 定期ジョブ backup-every3d の設定（新規作成時。既存ジョブの切り替えは pvesh set /cluster/backup/backup-every3d --vmid 101,103,106,110,500 --comment ...）
 pvesh create /cluster/backup --id backup-every3d --schedule '*-*-1/3 10:00' \
-  --storage local-stage --vmid 101,103,106,500 --mode snapshot --compress zstd \
+  --storage local-stage --vmid 101,103,106,110,500 --mode snapshot --compress zstd \
   --prune-backups keep-last=1 --script /usr/local/sbin/vzdump-gdrive-hook.sh \
   --notes-template '{{guestname}}' \
-  --comment 'ap/mc/dtv/discordbots, every 3 days, local keep 1 + gdrive keep 3'
+  --comment 'ap/mc/dtv/bastion/discordbots, every 3 days, local keep 1 + gdrive keep 3'
 ```
 
-- 対象：101 dtv、103 ap、106 mc、500 discordbots。どれもRepoからは戻せない（ドライバのビルド、SoftEther VPNとZeroTierの状態、ワールドや録画のデータなど）
-- 対象外：bastion（110。Repoから作り直せる）、Talos VM（201〜203）。OpenTofuとArgo CDで作り直せるうえ、PVCはVMのディスクではないのでvzdumpに入らない。CT903（旧NetBox）は2026-10-09に削除した
+- 対象：101 dtv、103 ap、106 mc、110 bastion、500 discordbots。bastion以外はRepoからは戻せない（ドライバのビルド、SoftEther VPNとZeroTierの状態、ワールドや録画のデータなど）。bastionはRepoから作り直せるが、手で置いたage鍵、tofuのstateパスフレーズ、`tailscale up`の状態を戻せるよう、対象に入れている
+- 対象外：Talos VM（201〜203）。OpenTofuとArgo CDで作り直せるうえ、PVCはVMのディスクではないのでvzdumpに入らない。CT903（旧NetBox）は2026-10-09に削除した
 - 日付が1、4、7、…、31日の10時に取る。31日のある月は、31日と翌月1日が続けて実行される
 - ローカル（`local-stage`）には直近1世代が残るため、通常のリストアはPVEのGUIからローカルNVMe速度でそのまま戻せる。HA対象の`vm:106`が別ノードへ移動した場合、旧ノードに残ったアップロード済みローカル世代は`pve-gdrive-upload.sh`が自動で掃除する
 - Google Drive側の暗号化は`filename_encryption = off`（中身はNaCl SecretBox暗号化、ファイル名は平文＋`.bin`）。**Google DriveのWeb画面から`.bin`を直接ダウンロードしてもそのままでは復号できないため、必ず下の`rclone`（`gdrive_crypt:`）経由で取得する**

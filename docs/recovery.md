@@ -9,7 +9,7 @@
 - Googleアカウント（2段階認証手段を含む）と`rclone crypt`のパスフレーズ2種（`ansible/group_vars/pve/gdrive.sops.yaml`をage鍵で復号しても取り出せるが、パスワードマネージャにも独立保管しておく）
 - GitHubの認証情報（`TomayGo/homelab`をcloneするため）
 - vzdump：Google Driveの`proxmox-vzdump/dump/`（`rclone crypt`で暗号化済み。通常時は各ノードの`local-stage` `/var/lib/vz-stage/dump/`にも直近1世代がある）
-  - 定期ジョブ`backup-every3d`で、101、103、106、500を3日ごとに取っている（ローカル1世代＋Google Drive 3世代。`docs/manual-ops.md`）。Talos VMは取っていない
+  - 定期ジョブ`backup-every3d`で、101、103、106、110、500を3日ごとに取っている（ローカル1世代＋Google Drive 3世代。`docs/manual-ops.md`）。Talos VMは取っていない
 
 ## 手順
 
@@ -41,7 +41,7 @@ kubectl apply -f k8s/bootstrap/root.yaml
 
 ## bastionの再作成
 
-bastion（VM 110、192.168.1.78）は、通常運用でAnsible、OpenTofu、kubectlを流す起点（`docs/manual-ops.md`の「運用の起点」）。vzdumpの対象外で、Repoから作り直す。上の手順1〜3は、手元のPC（Ansible、sops、age鍵）から行ってよい。bastionは、PVEクラスタとCephが戻った（手順2）あとに作る。
+bastion（VM 110、192.168.1.78）は、通常運用でAnsible、OpenTofu、kubectlを流す起点（`docs/manual-ops.md`の「運用の起点」）。vzdump（`backup-every3d`）の対象でもあるが、通常はRepoから作り直す（手で置く秘密情報はvzdumpのアーカイブから戻せる）。上の手順1〜3は、手元のPC（Ansible、sops、age鍵）から行ってよい。bastionは、PVEクラスタとCephが戻った（手順2）あとに作る。
 
 ```sh
 # 1. pve-2（置き場所の記録は ansible/vars/guests.yml）でVMを作る。ディスクはHA用に共有のceph-pool。
@@ -63,7 +63,7 @@ bash bastion-bootstrap.sh            # apt で ansible-core と git → /opt/hom
 ```
 
 - 続けて、手で行うこと：`tailscale up`、age鍵と`tofu-state-passphrase`の配置（`docs/manual-ops.md`の「運用の起点」）。そのあとHAに戻す：`cd /opt/homelab/ansible && ansible-playbook playbooks/ha.yml`（`vm:110`とrule `bastion-prefer-pve-2`）と`playbooks/guests.yml --check --diff`（VM 110の設定の差）
-- `/etc/hosts`の固定エントリ（pve-1〜3、ap、mc、sdr）は`bastion.yml`が書く。cloud-initが`/etc/hosts`を作り直す設定だと消えるので、そのときはcloud-init側を切る
+- `/etc/hosts`の固定エントリ（pve-1〜3、ap、mc、dtv、sdr）と`/root/.ssh/config`のHost設定は`bastion.yml`が書く。PVEのcloud-initは`manage_etc_hosts: true`で`/etc/hosts`を起動のたびに作り直す（`cloud.cfg.d`では切れない）ので、`/etc/cloud/templates/hosts.debian.tmpl`にも同じブロックを入れている
 - 取り込んだバイナリはSHA256つきで固定している（`ansible/roles/iac_tools/defaults/main.yml`）。Renovateは追わない。上げるときは版とSHA256を一緒に書き換える
 
 ## pve-1が落ちているとき

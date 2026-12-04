@@ -111,6 +111,7 @@ iac_tools_hosts:
   - { ip: 192.168.1.81, names: pve-3 }
   - { ip: 100.65.199.15, names: ap }
   - { ip: 100.86.49.112, names: mc }
+  - { ip: 100.123.42.9, names: dtv }
   - { ip: 192.168.1.86, names: sdr }
 
 iac_tools_dir: /opt/iac-tools

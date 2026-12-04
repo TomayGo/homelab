@@ -81,7 +81,7 @@ guests:
     net0: name=eth0,bridge=vmbr0,gw=192.168.1.1,hwaddr=BC:24:11:86:21:17,ip=192.168.1.86/24,type=veth
     ostype: debian
 # HA 踏み台 VM（playbooks/bastion.yml、docs/recovery.md）。HA の rule は playbooks/ha.yml（pve-2 優先）
-# net0（MAC）と boot は、作成した VM の実値を確かめてから足す（ここに書いた値で上書きするため、推測では入れない）
+# net0（MAC）と boot は、作成した VM 110 の実値（qm config 110、2026-12-04）
 # ide2（cloud-init）、ciuser、sshkeys、ipconfig0、nameserver は管理しない（作成時だけ使い、あとは手で変えない）
 - vmid: 110
   node: pve-2
@@ -99,3 +99,5 @@ guests:
     scsihw: virtio-scsi-single
     serial0: socket
     vga: serial0
+    boot: order=scsi0
+    net0: virtio=BC:24:11:81:CB:0C,bridge=vmbr0

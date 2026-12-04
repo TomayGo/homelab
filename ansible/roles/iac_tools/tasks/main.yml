@@ -125,8 +125,19 @@
     loop_var: iac_tools_binary
     label: "{{ iac_tools_binary.name }} {{ iac_tools_binary.version }}"
 
-# --- /etc/hosts ---
-# cloud-init が /etc/hosts を毎回作り直す設定（manage_etc_hosts）だと、このブロックは消える。そのときは cloud-init 側の設定を切る
+# --- /etc/hosts と ~/.ssh/config ---
+# PVE の cloud-init は user-data に manage_etc_hosts: true を入れるので、cloud-init が起動のたびに /etc/hosts を
+# テンプレート（/etc/cloud/templates/hosts.debian.tmpl）から作り直す。cloud.cfg.d で false にしても user-data が優先されて効かない（実機で確認した）。
+# そのため、テンプレートと /etc/hosts の両方に同じブロックを入れる（テンプレート側は再起動後も残すため）
+- name: Static entries in the cloud-init hosts template
+  ansible.builtin.blockinfile:
+    path: /etc/cloud/templates/hosts.debian.tmpl
+    marker: "# {mark} ANSIBLE MANAGED BLOCK (iac_tools)"
+    block: "{% for h in iac_tools_hosts %}{{ h.ip }} {{ h.names }}\n{% endfor %}"
+    owner: root
+    group: root
+    mode: "0644"
+
 - name: Static entries in /etc/hosts
   ansible.builtin.blockinfile:
     path: /etc/hosts
@@ -135,3 +146,19 @@
     owner: root
     group: root
     mode: "0644"
+
+# /etc/hosts が作り直されても名前が引けるよう、HostName も書く
+- name: Host entries in /root/.ssh/config
+  ansible.builtin.blockinfile:
+    path: /root/.ssh/config
+    create: true
+    marker: "# {mark} ANSIBLE MANAGED BLOCK (iac_tools)"
+    block: |
+      {% for h in iac_tools_hosts %}
+      Host {{ h.names }}
+        HostName {{ h.ip }}
+        User root
+      {% endfor %}
+    owner: root
+    group: root
+    mode: "0600"
