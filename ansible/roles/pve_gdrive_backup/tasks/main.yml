@@ -71,6 +71,8 @@
     state: mounted
   ignore_errors: "{{ ansible_check_mode }}"
 
+# dump/ には vzdump の平文アーカイブ（0644）が 1 世代残る。vzdump・hook・アップローダーはすべて root で動くので、
+# root 以外（pveproxy の www-data など）からは読めないよう 0700 にする
 - name: Create directories for staging dump, config, and state
   ansible.builtin.file:
     path: "{{ item.path }}"
@@ -79,7 +81,7 @@
     group: root
     mode: "{{ item.mode }}"
   loop:
-    - { path: "{{ pve_gdrive_backup_stage_mount }}/dump", mode: "0755" }
+    - { path: "{{ pve_gdrive_backup_stage_mount }}/dump", mode: "0700" }
     - { path: "/etc/pve-gdrive-backup", mode: "0700" }
     - { path: "/var/lib/pve-gdrive-backup", mode: "0700" }
     - { path: "/var/lib/pve-gdrive-backup/uploaded", mode: "0700" }
