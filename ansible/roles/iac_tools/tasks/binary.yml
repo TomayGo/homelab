@@ -5,6 +5,12 @@
     path: "{{ iac_tools_dir }}/{{ iac_tools_binary.name }}-{{ iac_tools_binary.version }}/{{ iac_tools_binary.name }}"
   register: iac_tools_binary_stat
 
+# 初回の --check では cache ディレクトリがまだ無く、get_url が失敗する（ディレクトリを作る手順は check mode では実行されない）
+- name: Download cache directory for {{ iac_tools_binary.name }}
+  ansible.builtin.stat:
+    path: "{{ iac_tools_dir }}/cache"
+  register: iac_tools_binary_cache_stat
+
 - name: Install {{ iac_tools_binary.name ~ ' ' ~ iac_tools_binary.version }}
   when: not iac_tools_binary_stat.stat.exists
   vars:
@@ -27,6 +33,8 @@
         owner: root
         group: root
         mode: "0644"
+      # cache ディレクトリがあれば check mode でも URL と SHA256 を確かめる。無ければ（初回の --check）飛ばす
+      when: not ansible_check_mode or iac_tools_binary_cache_stat.stat.exists
 
     # check mode ではダウンロードされないので、入れる代わりに「入れる予定」を表示する
     - name: Report instead of installing (check mode) the binary of {{ iac_tools_binary.name }}
