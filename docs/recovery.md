@@ -51,8 +51,8 @@ qm create 110 --name bastion --memory 2048 --balloon 0 --cores 2 --cpu host --os
   --net0 virtio,bridge=vmbr0
 qm importdisk 110 /var/lib/vz/template/iso/<debian-genericcloud>.qcow2 ceph-pool
 qm set 110 --scsi0 ceph-pool:vm-110-disk-0 --boot order=scsi0 --ide2 ceph-pool:cloudinit \
-  --ipconfig0 ip=192.168.1.78/24,gw=192.168.1.1 --nameserver 192.168.1.92 --sshkeys <公開鍵のファイル>
-qm resize 110 scsi0 16G
+  --ipconfig0 ip=192.168.1.78/24,gw=192.168.1.1 --nameserver 192.168.1.1 --sshkeys <公開鍵のファイル>
+qm resize 110 scsi0 20G
 qm start 110
 
 # 2. bastion（root）で、再構築スクリプトを取得して実行する。中身を確かめてから実行する
