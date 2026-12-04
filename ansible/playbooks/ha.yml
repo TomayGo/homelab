@@ -1,4 +1,4 @@
-# Proxmox HA（手順書 6-2）。HA の対象はゲームサーバ（vm:106 mc）だけ
+# Proxmox HA（手順書 6-2）。HA の対象はゲームサーバ（vm:106 mc）と、IaC の踏み台（vm:110 bastion）
 # proxmox_cluster_ha_resources は check mode 非対応（--check では skip される）。rules は check/diff 対応
 - name: Proxmox HA
   hosts: localhost
@@ -34,3 +34,24 @@
         nodes: pve-1:2,pve-3:1
         strict: false
         comment: game server prefers pve-1
+
+    # 踏み台。pve-1 の障害対応の起点になるので、pve-1 を候補に入れず pve-2 を優先する（pve-2 が落ちたら pve-3）。
+    # 非 strict なので、pve-2 と pve-3 がどちらも使えないときは pve-1 でも動く
+    - name: HA resource vm:110 (bastion)
+      community.proxmox.proxmox_cluster_ha_resources:
+        name: vm:110
+        state: present
+        hastate: started
+        max_relocate: 1
+        max_restart: 1
+        comment: iac bastion
+
+    - name: HA rule bastion-prefer-pve-2
+      community.proxmox.proxmox_cluster_ha_rules:
+        name: bastion-prefer-pve-2
+        state: present
+        type: node-affinity
+        resources: vm:110
+        nodes: pve-2:2,pve-3:1
+        strict: false
+        comment: bastion prefers pve-2

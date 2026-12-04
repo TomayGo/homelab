@@ -1,0 +1,120 @@
+# apt で入れるもの（bootstrap の時点では ansible-core と git だけが入っている）
+iac_tools_apt_packages:
+  - git
+  - jq
+  - curl
+  - ca-certificates
+  - gnupg
+  - python3-venv
+  - python3-pip
+  - ansible-core
+  - age
+  - qemu-guest-agent
+  - rsync
+  - unzip
+  - xz-utils
+  - bzip2
+
+# community.proxmox は proxmoxer 2.3 以上が必要（Debian の python3-proxmoxer は 2.2.0）。playbooks/ha.yml、guests.yml の ansible_python_interpreter
+iac_tools_venv: /opt/iac-venv
+iac_tools_venv_packages:
+  - proxmoxer==2.3.0
+  - requests
+
+# ansible.cfg の collections_path の 2 番目。内容は ansible/requirements.yml
+iac_tools_collections_path: /usr/share/ansible/collections
+
+# 単体バイナリ。/opt/iac-tools/<名前>-<版>/ に置き、/usr/local/bin/<名前> から symlink する
+# 版と SHA256 は、各リリースのチェックサムファイルの値（SHA256 は取得するファイル、つまり下の url のものと同じ）
+# SHA256 を固定しているので、Renovate には追わせない（renovate.json に manager を足していない）。上げるときは版と SHA256 を一緒に手で書き換える
+#   同じ版を使う場所: kubectl は .github/workflows/lint.yml の KUBERNETES_VERSION、kustomize は同 KUSTOMIZE_VERSION、
+#   tofu は同 TOFU_VERSION、ksops は k8s/bootstrap/values.yaml の install-ksops
+iac_tools_kubectl_version: "v1.36.2"
+iac_tools_kubectl_sha256: "1e9045ec32bea85da43de85f0065358529ea7c7a152eca78154fba5b58c27d82"
+iac_tools_talosctl_version: "v1.14.1"
+iac_tools_talosctl_sha256: "7233ece94c94296a033a6ddb5efe0baf508a94c71de7e6c7b286500705924208"
+iac_tools_tofu_version: "1.13.1"
+iac_tools_tofu_sha256: "378ada19d4bc70c43732004e8159be771b23b9a5afdf059e5f8a2b3fa2c70a69"
+iac_tools_sops_version: "v3.13.3"
+iac_tools_sops_sha256: "e5bec3346a873ae91d871550f3e698c1aad962aff462a080e40f25fde17fef6b"
+iac_tools_helm_version: "v3.21.3"
+iac_tools_helm_sha256: "15e041a93a590dce8100f39385cd98c84a765c9e36aeeb9e2dc6ff9e4769e2e0"
+iac_tools_kustomize_version: "v5.8.3"
+iac_tools_kustomize_sha256: "cb9e31198d3f63b44848bd0afc4c8efc56e6cfef9c93a4a39a211940e6decd61"
+iac_tools_argocd_version: "v3.5.4"
+iac_tools_argocd_sha256: "9cd8cb9f8f785357af441a9544cc1c63a2b8d9bad45ebe88503ab8e315c64ae3"
+iac_tools_restic_version: "0.18.0"
+iac_tools_restic_sha256: "98f6dd8bf5b59058d04bfd8dab58e196cc2a680666ccee90275a3b722374438e"
+iac_tools_ksops_version: "4.5.1"
+iac_tools_ksops_sha256: "9641e03a301bf2fc4b98d0e837a0351e1ca443ecd7a68b25e6af2149fbb2ef30"
+
+# kind: raw（そのまま実行ファイル）、tar（tar.gz。member は中のパス）、bz2（bzip2 した実行ファイル 1 つ）
+# strip: tar を展開するときに member から落とす先頭の階層の数
+iac_tools_binaries:
+  - name: kubectl
+    version: "{{ iac_tools_kubectl_version }}"
+    url: "https://dl.k8s.io/release/{{ iac_tools_kubectl_version }}/bin/linux/amd64/kubectl"
+    sha256: "{{ iac_tools_kubectl_sha256 }}"
+    kind: raw
+  - name: talosctl
+    version: "{{ iac_tools_talosctl_version }}"
+    url: "https://github.com/siderolabs/talos/releases/download/{{ iac_tools_talosctl_version }}/talosctl-linux-amd64"
+    sha256: "{{ iac_tools_talosctl_sha256 }}"
+    kind: raw
+  - name: tofu
+    version: "{{ iac_tools_tofu_version }}"
+    url: "https://github.com/opentofu/opentofu/releases/download/v{{ iac_tools_tofu_version }}/tofu_{{ iac_tools_tofu_version }}_linux_amd64.tar.gz"
+    sha256: "{{ iac_tools_tofu_sha256 }}"
+    kind: tar
+    member: tofu
+  - name: sops
+    version: "{{ iac_tools_sops_version }}"
+    url: "https://github.com/getsops/sops/releases/download/{{ iac_tools_sops_version }}/sops-{{ iac_tools_sops_version }}.linux.amd64"
+    sha256: "{{ iac_tools_sops_sha256 }}"
+    kind: raw
+  - name: helm
+    version: "{{ iac_tools_helm_version }}"
+    url: "https://get.helm.sh/helm-{{ iac_tools_helm_version }}-linux-amd64.tar.gz"
+    sha256: "{{ iac_tools_helm_sha256 }}"
+    kind: tar
+    member: linux-amd64/helm
+    strip: 1
+  - name: kustomize
+    version: "{{ iac_tools_kustomize_version }}"
+    url: "https://github.com/kubernetes-sigs/kustomize/releases/download/kustomize%2F{{ iac_tools_kustomize_version }}/kustomize_{{ iac_tools_kustomize_version }}_linux_amd64.tar.gz"
+    sha256: "{{ iac_tools_kustomize_sha256 }}"
+    kind: tar
+    member: kustomize
+  - name: argocd
+    version: "{{ iac_tools_argocd_version }}"
+    url: "https://github.com/argoproj/argo-cd/releases/download/{{ iac_tools_argocd_version }}/argocd-linux-amd64"
+    sha256: "{{ iac_tools_argocd_sha256 }}"
+    kind: raw
+  - name: restic
+    version: "{{ iac_tools_restic_version }}"
+    url: "https://github.com/restic/restic/releases/download/v{{ iac_tools_restic_version }}/restic_{{ iac_tools_restic_version }}_linux_amd64.bz2"
+    sha256: "{{ iac_tools_restic_sha256 }}"
+    kind: bz2
+  # KSOPS（kustomize の exec プラグイン）。kustomize build --enable-alpha-plugins --enable-exec が PATH の ksops を呼ぶ（docs/recovery.md）
+  - name: ksops
+    version: "{{ iac_tools_ksops_version }}"
+    url: "https://github.com/viaduct-ai/kustomize-sops/releases/download/v{{ iac_tools_ksops_version }}/ksops_{{ iac_tools_ksops_version }}_Linux_x86_64.tar.gz"
+    sha256: "{{ iac_tools_ksops_sha256 }}"
+    kind: tar
+    member: ksops
+
+# /etc/hosts に書く固定の名前。MagicDNS の名前は Tailscale SSH に横取りされて対話の認証で止まるので、LAN の IP と tailnet の IP を直に書く（docs/manual-ops.md）
+# dtv（VM 101）は DHCP で固定のアドレスが無いので入れない
+iac_tools_hosts:
+  - { ip: 192.168.1.79, names: pve-1 }
+  - { ip: 192.168.1.80, names: pve-2 }
+  - { ip: 192.168.1.81, names: pve-3 }
+  - { ip: 100.65.199.15, names: ap }
+  - { ip: 100.86.49.112, names: mc }
+  - { ip: 192.168.1.86, names: sdr }
+
+iac_tools_dir: /opt/iac-tools
+
+# Tailscale 公式の apt リポジトリ。導入だけで、tailscale up、tailscaled の設定、sshd の設定は触らない（初回の tailscale up は手で行う）
+iac_tools_tailscale_keyring: /usr/share/keyrings/tailscale-archive-keyring.gpg
+iac_tools_tailscale_repo_base: "https://pkgs.tailscale.com/stable/{{ ansible_facts.distribution | lower }}"

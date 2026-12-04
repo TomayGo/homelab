@@ -3,11 +3,14 @@ additionalPrometheusRulesMap:
     groups:
     - name: node
       rules:
+      # job=node は PVE ホスト、job=guest-node は PVE 上のゲスト（bastion）。ほかの汎用アラート（HighCpuUsage、
+      # HighMemoryUsage*、DiskSpaceLow）は job で絞っていないので、guest-node も対象になる。
+      # ベアメタル専用のもの（Thunderbolt、ファン、TbStorm、LVM thinpool、vzdump）は job="node" や専用の metric のまま
       - alert: NodeDown
         annotations:
           description: node_exporter ({{ $labels.instance }}) is not responding
           summary: Node {{ $labels.node }} is DOWN
-        expr: up{job="node"} == 0
+        expr: up{job=~"node|guest-node"} == 0
         for: 30s
         labels:
           severity: critical
@@ -754,6 +757,15 @@ prometheus:
           node: pve-3
         targets:
         - 192.168.1.81:9100
+    # PVE 上のゲストの node_exporter。bastion（VM 110、ansible/playbooks/bastion.yml）。
+    # job=node と分けて、ベアメタル専用のアラート（job="node"）が誤報しないようにする
+    - job_name: guest-node
+      scrape_interval: 23s
+      static_configs:
+      - labels:
+          node: bastion
+        targets:
+        - 192.168.1.78:9100
     - honor_labels: true
       job_name: ceph
       static_configs:

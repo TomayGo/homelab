@@ -1,0 +1,77 @@
+# defaults の iac_tools_binaries の 1 件（iac_tools_binary）を /opt/iac-tools/<名前>-<版>/ に入れ、/usr/local/bin から symlink する。
+# 単体では使わない。ダウンロードは SHA256 を確かめる（合わなければ失敗する）。入れた版は残る（古い版は手で消す）
+- name: Installed file of {{ iac_tools_binary.name }}
+  ansible.builtin.stat:
+    path: "{{ iac_tools_dir }}/{{ iac_tools_binary.name }}-{{ iac_tools_binary.version }}/{{ iac_tools_binary.name }}"
+  register: iac_tools_binary_stat
+
+- name: Install {{ iac_tools_binary.name ~ ' ' ~ iac_tools_binary.version }}
+  when: not iac_tools_binary_stat.stat.exists
+  vars:
+    iac_tools_binary_dir: "{{ iac_tools_dir }}/{{ iac_tools_binary.name }}-{{ iac_tools_binary.version }}"
+    iac_tools_binary_cache: "{{ iac_tools_dir }}/cache/{{ iac_tools_binary.url | basename }}"
+  block:
+    - name: Directory of {{ iac_tools_binary.name }}
+      ansible.builtin.file:
+        path: "{{ iac_tools_binary_dir }}"
+        state: directory
+        owner: root
+        group: root
+        mode: "0755"
+
+    - name: Download {{ iac_tools_binary.name }}
+      ansible.builtin.get_url:
+        url: "{{ iac_tools_binary.url }}"
+        dest: "{{ iac_tools_binary_cache }}"
+        checksum: "sha256:{{ iac_tools_binary.sha256 }}"
+        owner: root
+        group: root
+        mode: "0644"
+
+    # check mode ではダウンロードされないので、入れる代わりに「入れる予定」を表示する
+    - name: Report instead of installing (check mode) the binary of {{ iac_tools_binary.name }}
+      ansible.builtin.debug:
+        msg: "would install {{ iac_tools_binary.name }} {{ iac_tools_binary.version }}"
+      changed_when: true
+      when: ansible_check_mode
+
+    - name: Copy the binary of {{ iac_tools_binary.name }}
+      ansible.builtin.copy:
+        src: "{{ iac_tools_binary_cache }}"
+        dest: "{{ iac_tools_binary_dir }}/{{ iac_tools_binary.name }}"
+        remote_src: true
+        owner: root
+        group: root
+        mode: "0755"
+      when: not ansible_check_mode and iac_tools_binary.kind == 'raw'
+
+    - name: Unpack the binary of {{ iac_tools_binary.name }}
+      ansible.builtin.unarchive:
+        src: "{{ iac_tools_binary_cache }}"
+        dest: "{{ iac_tools_binary_dir }}"
+        remote_src: true
+        include:
+          - "{{ iac_tools_binary.member | default('') }}"
+        extra_opts: "{{ ['--strip-components=' ~ iac_tools_binary.strip] if iac_tools_binary.strip | default(0) > 0 else [] }}"
+      when: not ansible_check_mode and iac_tools_binary.kind == 'tar'
+
+    - name: Decompress the binary of {{ iac_tools_binary.name }}
+      ansible.builtin.shell: bzip2 -dc '{{ iac_tools_binary_cache }}' > '{{ iac_tools_binary_dir }}/{{ iac_tools_binary.name }}'
+      args:
+        creates: "{{ iac_tools_binary_dir }}/{{ iac_tools_binary.name }}"
+      when: not ansible_check_mode and iac_tools_binary.kind == 'bz2'
+
+    - name: Mode of the binary of {{ iac_tools_binary.name }}
+      ansible.builtin.file:
+        path: "{{ iac_tools_binary_dir }}/{{ iac_tools_binary.name }}"
+        owner: root
+        group: root
+        mode: "0755"
+      when: not ansible_check_mode
+
+- name: Symlink in /usr/local/bin for {{ iac_tools_binary.name }}
+  ansible.builtin.file:
+    src: "{{ iac_tools_dir }}/{{ iac_tools_binary.name }}-{{ iac_tools_binary.version }}/{{ iac_tools_binary.name }}"
+    dest: "/usr/local/bin/{{ iac_tools_binary.name }}"
+    state: link
+    force: true

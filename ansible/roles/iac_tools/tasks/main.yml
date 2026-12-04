@@ -1,0 +1,137 @@
+# bastion（VM 110）の IaC 用ツール一式。bootstrap（scripts/bastion-bootstrap.sh）が -c local で流すので、
+# ansible-core だけで動くように、このロールは ansible.builtin のモジュールだけを使う。--check 対応。
+# 初回の --check では未導入のものを使う手順（パッケージ、venv、ダウンロード前のファイル）は実行せず、入れる予定を表示する
+- name: Supported OS
+  ansible.builtin.assert:
+    that: ansible_facts.distribution in ['Debian', 'Ubuntu']
+    fail_msg: "Debian / Ubuntu だけに対応している（Tailscale の apt リポジトリ、パッケージ名）"
+    quiet: true
+
+- name: apt packages
+  ansible.builtin.apt:
+    name: "{{ iac_tools_apt_packages }}"
+    state: present
+    update_cache: true
+    cache_valid_time: 3600
+
+# --- Tailscale（公式リポジトリ）---
+- name: Tailscale apt keyring
+  ansible.builtin.get_url:
+    url: "{{ iac_tools_tailscale_repo_base }}/{{ ansible_facts.distribution_release }}.noarmor.gpg"
+    dest: "{{ iac_tools_tailscale_keyring }}"
+    owner: root
+    group: root
+    mode: "0644"
+  notify: Update apt cache
+
+- name: Tailscale apt repository
+  ansible.builtin.copy:
+    content: "deb [signed-by={{ iac_tools_tailscale_keyring }}] {{ iac_tools_tailscale_repo_base }} {{ ansible_facts.distribution_release }} main\n"
+    dest: /etc/apt/sources.list.d/tailscale.list
+    owner: root
+    group: root
+    mode: "0644"
+  notify: Update apt cache
+
+# 次の tailscale パッケージの前に、リポジトリの変更を apt に読ませる
+- name: Update apt cache now if the Tailscale repository changed
+  ansible.builtin.meta: flush_handlers
+
+- name: Tailscale package
+  ansible.builtin.apt:
+    name: tailscale
+    state: present
+  # 初回の --check ではリポジトリがまだ無いので、パッケージが見つからず失敗する
+  ignore_errors: "{{ ansible_check_mode }}"
+
+# --- qemu-guest-agent（PVE の agent: 1 と対）---
+- name: qemu-guest-agent is enabled and running
+  ansible.builtin.systemd_service:
+    name: qemu-guest-agent
+    enabled: true
+    state: started
+  # 初回の --check ではパッケージがまだ無い
+  ignore_errors: "{{ ansible_check_mode }}"
+
+# --- Python の venv（community.proxmox 用。playbooks/ha.yml、guests.yml が使う）---
+- name: Python venv with proxmoxer
+  ansible.builtin.pip:
+    name: "{{ iac_tools_venv_packages }}"
+    virtualenv: "{{ iac_tools_venv }}"
+    virtualenv_command: python3 -m venv
+    state: present
+  # 初回の --check では python3-venv がまだ無い
+  ignore_errors: "{{ ansible_check_mode }}"
+
+# --- Ansible のコレクション（ansible.cfg の collections_path の 2 番目。requirements.yml と同じ版）---
+- name: Directory for Ansible collections
+  ansible.builtin.file:
+    path: "{{ iac_tools_collections_path }}"
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: Installed Ansible collections
+  ansible.builtin.command: ansible-galaxy collection list -p {{ iac_tools_collections_path }} --format json
+  register: iac_tools_collection_list
+  changed_when: false
+  # 初回の --check では ansible-galaxy がまだ無い。一覧が取れなければ「全部入っていない」として扱う
+  failed_when: false
+  check_mode: false
+
+- name: Ansible collections to install
+  ansible.builtin.set_fact:
+    iac_tools_collections_stale: >-
+      {%- set wanted = (lookup('ansible.builtin.file', playbook_dir ~ '/../requirements.yml') | from_yaml).collections -%}
+      {%- set listed = ((iac_tools_collection_list.stdout | default('')) | from_json) if ((iac_tools_collection_list.stdout | default('')) | trim | length > 0) else {} -%}
+      {%- set installed = listed.values() | list | combine -%}
+      {%- set ns = namespace(names=[]) -%}
+      {%- for c in wanted -%}
+      {%- if installed.get(c.name, {}).get('version', '') != c.version -%}
+      {%- set ns.names = ns.names + [c.name ~ ' ' ~ c.version] -%}
+      {%- endif -%}
+      {%- endfor -%}
+      {{ ns.names }}
+
+- name: Install Ansible collections
+  ansible.builtin.command: ansible-galaxy collection install -r {{ playbook_dir }}/../requirements.yml -p {{ iac_tools_collections_path }}
+  changed_when: true
+  when: iac_tools_collections_stale | length > 0 and not ansible_check_mode
+
+# check mode では入れられないので、入れる予定を表示する
+- name: Report instead of installing (check mode) Ansible collections
+  ansible.builtin.debug:
+    msg: "would install {{ iac_tools_collections_stale | join(', ') }}"
+  changed_when: true
+  when: iac_tools_collections_stale | length > 0 and ansible_check_mode
+
+# --- 単体バイナリ ---
+- name: Directories for binaries
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+  loop:
+    - "{{ iac_tools_dir }}"
+    - "{{ iac_tools_dir }}/cache"
+
+- name: Binaries
+  ansible.builtin.include_tasks: binary.yml
+  loop: "{{ iac_tools_binaries }}"
+  loop_control:
+    loop_var: iac_tools_binary
+    label: "{{ iac_tools_binary.name }} {{ iac_tools_binary.version }}"
+
+# --- /etc/hosts ---
+# cloud-init が /etc/hosts を毎回作り直す設定（manage_etc_hosts）だと、このブロックは消える。そのときは cloud-init 側の設定を切る
+- name: Static entries in /etc/hosts
+  ansible.builtin.blockinfile:
+    path: /etc/hosts
+    marker: "# {mark} ANSIBLE MANAGED BLOCK (iac_tools)"
+    block: "{% for h in iac_tools_hosts %}{{ h.ip }} {{ h.names }}\n{% endfor %}"
+    owner: root
+    group: root
+    mode: "0644"
