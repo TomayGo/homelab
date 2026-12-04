@@ -25,7 +25,8 @@ pvectl_offcluster_nodes:
   pve-2: 192.168.1.80
   pve-3: 192.168.1.81
 
-# bastion 側のファイル。offcluster.yaml の pve_ca / ssh.known_hosts と、Ansible が置く場所を同じ変数にしてある
+# bastion 側のファイル。offcluster.yaml の pve_ca / ssh.known_hosts と、Ansible が置く場所を同じ変数にしてある。
+# ディレクトリは /etc/pvectl のまま（offcluster.yaml の場所は pvectl が固定で、token、kubeconfig、talosconfig は topology の secrets_dir を見る。assert で確かめる）
 pvectl_offcluster_dir: /etc/pvectl
 pvectl_offcluster_ca_path: "{{ pvectl_offcluster_dir }}/pve-root-ca.pem"
 pvectl_offcluster_known_hosts_path: "{{ pvectl_offcluster_dir }}/ssh_known_hosts"

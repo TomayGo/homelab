@@ -16,6 +16,8 @@
 - name: offcluster.yaml values pvectl accepts
   ansible.builtin.assert:
     that:
+      # offcluster.yaml の場所は pvectl の定数（DefaultOffClusterPath）、token などは topology の secrets_dir（既定 /etc/pvectl）。動かせない
+      - pvectl_offcluster_dir == '/etc/pvectl'
       - pvectl_offcluster_name | string | trim | length > 0
       - pvectl_offcluster_vmid | int > 0
       - pvectl_offcluster_nodes | length > 0
@@ -132,20 +134,20 @@
 - name: Reason not to replace pvectl
   ansible.builtin.set_fact:
     pvectl_in_use_reason: >-
-      {%- set reasons = [] -%}
+      {%- set ns = namespace(reasons=[]) -%}
       {%- if pvectl_offcluster_sync | bool and pvectl_cluster_lock == 'present' -%}
-      {%- set _ = reasons.append('/etc/pve/pvectl/maintenance.lock がある（pvectl status で確認）') -%}
+      {%- set ns.reasons = ns.reasons + ['/etc/pve/pvectl/maintenance.lock がある（pvectl status で確認）'] -%}
       {%- endif -%}
       {%- if pvectl_offcluster_sync | bool and pvectl_cluster_heartbeat_age != 'none'
              and (pvectl_cluster_heartbeat_age == 'unknown'
                   or (pvectl_cluster_heartbeat_age | string is match('^-?[0-9]+$')
                       and pvectl_cluster_heartbeat_age | int <= pvectl_offcluster_heartbeat_max_age | int)) -%}
-      {%- set _ = reasons.append('新しい heartbeat.json がある（' ~ pvectl_cluster_heartbeat_age ~ ' 秒前。ノードの間の rolling かもしれない）') -%}
+      {%- set ns.reasons = ns.reasons + ['新しい heartbeat.json がある（' ~ pvectl_cluster_heartbeat_age ~ ' 秒前。ノードの間の rolling かもしれない）'] -%}
       {%- endif -%}
       {%- if pvectl_local_running.rc == 0 -%}
-      {%- set _ = reasons.append('この bastion で pvectl のプロセスが動いている') -%}
+      {%- set ns.reasons = ns.reasons + ['この bastion で pvectl のプロセスが動いている'] -%}
       {%- endif -%}
-      {{ ('入れ替えない: ' ~ (reasons | join(' / '))) if reasons | length > 0 else '' }}
+      {{ ('入れ替えない: ' ~ (ns.reasons | join(' / '))) if ns.reasons | length > 0 else '' }}
 
 - name: Install pvectl
   ansible.builtin.import_tasks: install.yml
@@ -205,9 +207,9 @@
 - name: API token is one line of USER@REALM!NAME=SECRET
   ansible.builtin.assert:
     that: pvectl_offcluster_api_token | trim is match('^[^@\s]+@[^!\s]+![^=\s]+=[^\s]+$')
+    # fail_msg に値は入れない（失敗時の出力にトークンが出ない）
     fail_msg: "pvectl_offcluster_api_token は USER@REALM!NAME=SECRET の 1 行（pvesh create /access/users/root@pam/token/pvectl-bastion --privsep 0 が出す形）"
     quiet: true
-  no_log: true
   when: pvectl_offcluster_api_token | length > 0
 
 - name: API token of this bastion
