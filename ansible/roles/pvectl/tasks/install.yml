@@ -1,0 +1,39 @@
+# バイナリと bash 補完。node と offcluster で共通。呼ぶ前に pvectl_in_use_reason（空なら入れ替えてよい）を決めておく
+- name: Installed pvectl version
+  ansible.builtin.command: /usr/local/bin/pvectl --version
+  register: pvectl_installed
+  changed_when: false
+  failed_when: false
+  check_mode: false
+
+- name: Install pvectl {{ pvectl_version }}
+  when: pvectl_installed.stdout != "pvectl version " + pvectl_version
+  block:
+    - name: Refuse to replace pvectl while it is in use
+      ansible.builtin.fail:
+        msg: "{{ pvectl_in_use_reason }}"
+      when: pvectl_in_use_reason | length > 0
+
+    # 版が未公開（リリースがまだない）なら、ここで 404 になり、何も置き換わらない
+    - name: Download pvectl {{ pvectl_version }}
+      ansible.builtin.get_url:
+        url: "https://github.com/TomayGo/pvectl/releases/download/v{{ pvectl_version }}/pvectl"
+        checksum: "sha256:https://github.com/TomayGo/pvectl/releases/download/v{{ pvectl_version }}/SHA256SUMS"
+        dest: /usr/local/bin/pvectl
+        owner: root
+        group: root
+        mode: "0755"
+        force: true
+
+# 補完スクリプトはバイナリの __complete を呼ぶだけなので、バージョンが変わっても作り直さなくてよい
+# ディレクトリは bash-completion のパッケージが作る。ない bastion でも書けるように作っておく（あるノードでは何も変えない）
+- name: Directory for bash completions
+  ansible.builtin.file:
+    path: /usr/share/bash-completion/completions
+    state: directory
+    mode: "0755"
+
+- name: bash completion for pvectl
+  ansible.builtin.shell: /usr/local/bin/pvectl completion bash > /usr/share/bash-completion/completions/pvectl
+  args:
+    creates: /usr/share/bash-completion/completions/pvectl

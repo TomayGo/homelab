@@ -21,7 +21,7 @@
 | node_exporter | バイナリ（v1.12.1。バージョンが違うときだけ入れ直す）、unit | 再起動 |
 | frr_exporter | バイナリ（v1.12.0）、unit | 再起動 |
 | pve_exporter | `/opt/pve-exporter`のvenv（prometheus-pve-exporter 3.10.1）、`pve.yml`（トークンはSOPS）、unit | 再起動 |
-| pvectl | `/usr/local/bin/pvectl`（TomayGo/pvectlのリリース。バージョンが違うときだけ入れ直す。`maintenance.lock`があれば失敗させる）、bash補完 | - |
+| pvectl | `/usr/local/bin/pvectl`（TomayGo/pvectlのリリース。バージョンが違うときだけ入れ直す。`maintenance.lock`がある、または新しい`heartbeat.json`（120秒以内。負の値と測れなかったときも）があれば失敗させる。bastion（`pvectl_role: offcluster`）は、これに加えて、bastionで`pvectl`が動いている、`ssh`で着いたノードの版が違うときも失敗させる）、bash補完 | - |
 | superio_fan | `/usr/local/sbin/superio-fan-metrics`（ITE IT8613E のファン回転数と温度を textfile collector に書く）、`/etc/default/superio-fan-metrics`、service と 15 秒ごとの timer | daemon-reload |
 
 exporterのバージョンは、2026-10-09にRenovateのPRで更新したあとの値（取り込んだ時点では1.11.1、1.11.0、3.9.0）。
@@ -32,6 +32,7 @@ pvectlは2026-10-21に追加した（それまでは`/root/pvectl`でビルド�
 2. 戻せるようにするため、3台で`cp -p /usr/local/bin/pvectl /usr/local/bin/pvectl.<今の版>.bak`を取る（ロールは古いバイナリを残さない）
 3. `ansible-playbook playbooks/pve.yml --tags pvectl`で本適用する。`--limit`は付けず、3台を続けて入れ替える。3台を同じバージョンに揃えないと、rollingの引き継ぎが動かない
 4. 3台で`pvectl --version`が揃ったことを確かめる
+5. （v0.3.0以降）bastionにも同じ版を入れる。3台が先、bastionが後。bastion（`ssh root@bastion`）で`cd /opt/homelab/ansible && ansible-playbook playbooks/bastion.yml -c local --tags iac_tools,pvectl --check --diff`（初回。`tmux`などは`iac_tools`が入れる。以降は`--tags pvectl`だけでよい）で確かめてから、`--check --diff`を外して本適用する。bastionでは`config discover --write`が使えない（ノードで実行する）。bastionでの使い方、手で置く秘密情報（`pvectl-bastion`のAPIトークンなど）は`docs/manual-ops.md`の「pvectl（bastionから動かす）」
 
 - unitは3つとも、すでに`Restart=always`になっている（手順書の`Restart=on-failure`より強い設定）
 - 管理対象外にしたもの

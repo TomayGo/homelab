@@ -1,0 +1,20 @@
+# Ansible が置く（ansible/roles/pvectl/templates/offcluster.yaml.j2）。手で書き換えない。秘密情報は入れない
+# pvectl の internal/hostctx/offcluster.go の Settings が読む。未知のキーは拒否されるので、キーはそこにあるものだけ
+name: {{ pvectl_offcluster_name | to_json }}
+vmid: {{ pvectl_offcluster_vmid | int }}
+nodes:
+{% for node, ip in pvectl_offcluster_nodes | dictsort %}
+  {{ node | to_json }}: {{ ip | to_json }}
+{% endfor %}
+state_dir: {{ pvectl_offcluster_state_dir | to_json }}
+pve_ca: {{ pvectl_offcluster_ca_path | to_json }}
+ssh:
+  user: {{ pvectl_offcluster_ssh_user | to_json }}
+  known_hosts: {{ pvectl_offcluster_known_hosts_path | to_json }}
+  identity_file: {{ pvectl_offcluster_ssh_identity_file | to_json }}
+  connect_timeout: {{ pvectl_offcluster_ssh_connect_timeout | to_json }}
+  op_timeout: {{ pvectl_offcluster_ssh_op_timeout | to_json }}
+session:
+  require_detached_for_network_guests: {{ pvectl_offcluster_require_detached_for_network_guests | bool | to_json }}
+  trusted_sources: {{ pvectl_offcluster_trusted_sources | to_json }}
+heartbeat_interval: {{ pvectl_offcluster_heartbeat_interval | to_json }}

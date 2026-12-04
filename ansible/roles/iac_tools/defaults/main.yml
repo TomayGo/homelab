@@ -14,6 +14,10 @@ iac_tools_apt_packages:
   - unzip
   - xz-utils
   - bzip2
+  # pvectl を bastion から動かすときの置き場（端末が切れても rolling を続ける。TomayGo/pvectl の README）と、pvectl の bash 補完
+  - procps
+  - tmux
+  - bash-completion
 
 # community.proxmox は proxmoxer 2.3 以上が必要（Debian の python3-proxmoxer は 2.2.0）。playbooks/ha.yml、guests.yml の ansible_python_interpreter
 iac_tools_venv: /opt/iac-venv
