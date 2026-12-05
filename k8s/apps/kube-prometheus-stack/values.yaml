@@ -443,6 +443,10 @@ additionalPrometheusRulesMap:
     # Prometheus 自身が再起動すると、その前に消えた Pod の series に staleness marker が付かず、最大 5 分残る。
     # そのままだと StatefulSet の Pod（同じ名前で uid だけ違う）や消えた Pod を二重に数え、余りが一時的に負になる
     # （2026-11-16 の #85 のロールアウトで Prometheus 1 台あたり 2816Mi のところ 4864Mi と数えた）。KSM の scrape は 30 秒ごと
+    # 注意: CNPG の native sidecar（plugin-barman-cloud の 64Mi × 4）は、KSM の kube_pod_container_resource_requests に入らないので、
+    # このグループの N-1 のルール（下の cluster:kube_memory_n1_headroom:bytes とその材料の record）の集計から漏れている。
+    # node:kube_pod_memory_requests:ratio は native sidecar を足しているので、数え方が違う（比率のほうが少し大きい）。
+    # 漏れは、ノード容量の増設と同時に直す予定
     - name: capacity
       rules:
       # ノードに縛られた Pod（DaemonSet と static Pod）の memory request。ノードが落ちても移らない
@@ -506,9 +510,8 @@ additionalPrometheusRulesMap:
       # ノードごとの memory request の割合（Allocatable 比）。偏りを見る。describe の Allocated resources と同じ見方で、
       # CNPG の plugin-barman-cloud のような native sidecar（restart_policy が Always の init container）を足している
       # （KSM の kube_pod_container_resource_requests には入らない）。Job（夜間の PVC バックアップ）は N-1 のルールと同じく数えない。
-      # 注意: CNPG の native sidecar（64Mi × 4）は KSM の集計から漏れているので、この比率とは数え方が違う（比率のほうが少し大きい）。
-      # N-1 のルール（cluster:kube_memory_n1_headroom:bytes とその材料の record）は漏れたままで、ノード容量の増設と同時に直す予定。
-      # これを使うアラート（NodeMemoryRequestsNearFull）は Phase 1b で入れる。dry-run の間は偏りが直らず、cp-3 が 93% 前後で鳴り続けるため
+      # N-1 のルールとは数え方が違う（上の「注意」を参照）。これを使うアラート（NodeMemoryRequestsNearFull）は、
+      # dry-run の間は偏りが直らず cp-3 が 93% 前後で鳴り続けるので、Phase 1b で入れる
       # request は N-1 のルールと同じく 90 秒以内に scrape された series だけを、(namespace, pod, container) ごとに 1 本にして使う
       - record: node:kube_pod_memory_requests:ratio
         expr: |
