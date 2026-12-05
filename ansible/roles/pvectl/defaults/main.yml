@@ -1,6 +1,6 @@
 # 版は 1 つだけ。pve.yml（3 ノード）と bastion.yml（off-cluster）の両方に効く。Renovate が追う（renovate.json の正規表現は次の 1 行の書式に依存する）。
 # チェックサムはリポジトリに固定しない。tasks/install.yml がリリースの SHA256SUMS を取得して検証する
-pvectl_version: "0.3.0"
+pvectl_version: "0.3.1"
 
 # node: PVE ノード（pve.yml）。offcluster: HA 踏み台 VM bastion（bastion.yml、`pvectl_role: offcluster` を role の変数で渡す）
 pvectl_role: node
