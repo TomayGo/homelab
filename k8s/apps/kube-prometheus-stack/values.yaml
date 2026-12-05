@@ -616,6 +616,9 @@ grafana:
           matchLabels:
             app.kubernetes.io/instance: kube-prometheus-stack
             app.kubernetes.io/name: grafana
+  # descheduler（k8s/apps/descheduler）が 2 台を同じ回に退避しないようにする。手動の drain にも効く
+  podDisruptionBudget:
+    maxUnavailable: 1
   resources:
     requests:
       cpu: 50m
