@@ -1,0 +1,234 @@
+# drain で追い出された Pod は元のノードへ戻らない。最後に drain されるノードが空のまま残り、先に戻ったノードに Pod が詰まる
+# （2026-12-06 のローリングで memory requests が 79/69/89% → 45/79/100% になり、netbox-worker が約 30 分 Pending）。
+# ステートレスな Pod だけを LowNodeUtilization で動かして、最大ノードの逼迫を解く。3 ノード均等にはならない（PVC 付きは動かさない）。
+# 動作が変わる設定の理由は、下のコメントと renovate.json の descheduler の項目にある
+#
+# Phase 1a は dry-run（退避の対象になる Pod をログに出すだけ）。ログで次を確かめてから、cmdOptions の dry-run を外す:
+#   gate: open / Node has been classified / dry-run で退避される Pod に、PVC 付き・Job・Alertmanager・除外 namespace の Pod が無いこと
+
+kind: CronJob
+
+# 30 分ごと。03:00〜04:59 JST は PVC バックアップの窓（pvc-backup の schedule は 03:10〜03:58）なので起動しない。
+# timeZone を Asia/Tokyo にして JST のまま書く（pvc-backup の CronJob と同じ）
+schedule: "*/30 0-2,5-23 * * *"
+timeZone: Asia/Tokyo
+startingDeadlineSeconds: 300
+successfulJobsHistoryLimit: 3
+failedJobsHistoryLimit: 3
+ttlSecondsAfterFinished: 86400
+# ゲートの上限（3 時間）+ 30 分。chart は concurrencyPolicy: Forbid 固定なので、待っている間の次回起動は飛ばされる。
+# backoffLimit は chart から変えられない（既定の 6）。ゲートが 3 時間で失敗しても作り直された Pod はこの上限で止まる
+activeDeadlineSeconds: 12600
+# ゲートが、descheduler 自身の Job（手動実行を含む）を「稼働中の他の Job」に数えないための目印
+jobLabels:
+  app.kubernetes.io/name: descheduler
+
+# 既定は 500m / 256Mi（requests = limits）で、3 ノード 90 Pod の規模には大きい。暫定値
+# 1 週間動かしたあと、container_memory_working_set_bytes{container="descheduler"} の max で見直す。
+# repo の他のワークロードと同じく CPU の limit は付けない（chart 既定の cpu limit は null で消す）
+resources:
+  requests:
+    cpu: 20m
+    memory: 64Mi
+  limits:
+    cpu: null
+    memory: 128Mi
+
+cmdOptions:
+  v: 3
+  # Phase 1a。本番化（Phase 1b）で、この 1 行を消す
+  dry-run: true
+
+# chart 既定の profile（7 プラグイン）は使わず、profiles ごと置き換える。
+# 使わないプラグインの理由: RemoveDuplicates は replicas ≥ 2 が全部 required anti-affinity なので起きない、
+# RemovePodsViolatingTopologySpreadConstraint は TSC が無く LowNodeUtilization と引っ張り合う、
+# InterPodAntiAffinity / NodeAffinity / NodeTaints は違反が起きる構成ではない、TooManyRestarts は今回の範囲外
+deschedulerPolicy:
+  # 1 回の実行での退避数の上限。12/06 の実配置は 2 回の実行（02:00 と 02:30）で収束する
+  maxNoOfPodsToEvictPerNode: 6
+  maxNoOfPodsToEvictTotal: 10
+  # PDB で断られたときに Event を残す
+  evictionFailureEventNotification: true
+  profiles:
+  - name: rebalance-memory
+    pluginConfig:
+    - name: DefaultEvictor
+      args:
+        # 移動先の空き（requests）、required anti-affinity、unschedulable を事前に確認する。podAffinity は見ない
+        nodeFit: true
+        # 前回（30 分前）に退避して作り直された Pod と、Argo のロールアウト直後の Pod を守る。
+        # ゲートが「最後のノードの Ready から 30 分」を保証するので、これ以上長くすると初回の実行が空振りする
+        minPodAge: 30m
+        # Pod の注釈 descheduler.alpha.kubernetes.io/prefer-no-eviction を個別の除外に使えるようにする。
+        # 注意: descheduler.alpha.kubernetes.io/evict は「除外」ではなく、Filter を全部すり抜ける強制許可
+        noEvictionPolicy: Mandatory
+        podProtections:
+          # emptyDir を持つ grafana / argocd-application-controller を動かすために必要。外すと最大ノードは 97.8% までしか下がらない。
+          # 新形式の podProtections は旧 bool（ignorePvcPods / evictLocalStoragePods）と併用できない
+          defaultDisabled: [PodsWithLocalStorage]
+          # RWO PVC 付きは一切動かさない（動かしても改善はほぼゼロで、ダウンタイムが増えるだけ）
+          extraEnabled: [PodsWithPVC]
+        labelSelector:
+          matchExpressions:
+          # PVC バックアップの Job を守る。generic ephemeral volume は PodsWithPVC で捕まらず、
+          # CronJob は backoffLimit: 0 なので、退避されるとその夜のバックアップが失敗する
+          - {key: batch.kubernetes.io/job-name, operator: DoesNotExist}
+          # 2 台同時に退避すると、emptyDir の silence と nflog を失う
+          - {key: app.kubernetes.io/name, operator: NotIn, values: [alertmanager]}
+    - name: LowNodeUtilization
+      args:
+        # 平均 ±10pt。静的な閾値（65/85）は総量が増えて全ノードが「空き」でなくなると何もしないが、偏差方式はそうならない。
+        # ±5 にすると往復（再退避）が増える。cordon 中のノードは「空き」に数えられないので、メンテ中は動かない
+        useDeviationThresholds: true
+        thresholds: {memory: 10}
+        targetThresholds: {memory: 10}
+        # numberOfNodes は既定の 0 のまま。1 にすると、空きが 1 台だけ（ローリング直後の形）のときに何もしなくなる
+        evictableNamespaces:
+          # 基盤系は namespace ごと除外する。netbox は podAffinity（web と worker が RWO の media を共有）を nodeFit が見ないので除外
+          exclude:
+          - kube-system
+          - ceph-csi-operator-system
+          - metallb-system
+          - cnpg-system
+          - tailscale
+          - netbox
+    plugins:
+      balance:
+        enabled:
+        - LowNodeUtilization
+
+# メンテナンス検知ゲート。次の 3 つを満たすまで 60 秒ごとに確かめ、満たしたら exit 0 で descheduler 本体が走る。3 時間待っても満たさなければ exit 1
+#   1. 全ノードが Ready=True で、spec.unschedulable が立っていない
+#   2. 全ノードの Ready の lastTransitionTime が 30 分以上前（ローリングは VM を再起動するので、Ready が遷移する。
+#      ノード間の隙間 = 直前のノードを uncordon した直後 に走らせないための、隙間をまたいで残る信号）
+#      30 分は pvectl の既定のタイムアウトから見た上限（約 26 分）への余裕で、証明ではない。
+#      config.yaml の cluster.rolling.settle_timeout を延ばしたら STABLE_SECONDS も延ばす。
+#      再起動を伴わない cordon → uncordon は痕跡が残らず、uncordon の直後に開く
+#   3. 自分以外に、稼働中（status.active > 0 で、Complete / Failed でない）の Job が無い（PVC バックアップの窓を時刻ではなく実体で判定する）。
+#      自分自身は Downward API の SELF_JOB で、descheduler の他の Job は jobLabels の目印で除外する
+# 失敗すると Job が失敗するので、既定の KubeJobFailed（warning）が鳴り、「ノードが 3 時間以上 cordon / NotReady のまま」の通知も兼ねる。
+# nodes の list は chart の ClusterRole にあり、batch/jobs の list は manifests/rbac.yaml で足している。
+# kubectl のイメージは distroless でシェルが無く、backup-tools は private の ghcr（pull 用の Secret が要る）なので、公式の python を使う
+initContainers:
+- name: maintenance-gate
+  image: python:3.15.2-alpine3.24@sha256:0f9552bb28711333da16915ec146f5e6bb44a7fdac9ced15dc17c2e0206346dd
+  imagePullPolicy: IfNotPresent
+  command: ["python3", "-c"]
+  args:
+  - |
+    import json
+    import os
+    import ssl
+    import sys
+    import time
+    import urllib.request
+    from datetime import datetime, timezone
+
+    SA = os.environ.get("SA_DIR", "/var/run/secrets/kubernetes.io/serviceaccount")
+    API = os.environ.get("API_URL", "https://kubernetes.default.svc")
+    STABLE = int(os.environ["STABLE_SECONDS"])
+    TIMEOUT = int(os.environ["GATE_TIMEOUT_SECONDS"])
+    POLL = int(os.environ.get("POLL_SECONDS", "60"))
+    SELF_NS = os.environ["SELF_NAMESPACE"]
+    SELF_JOB = os.environ["SELF_JOB"]
+    SELF_LABEL = ("app.kubernetes.io/name", "descheduler")
+
+    if not SELF_JOB:
+        # 自分の Job を除外できないと、自分を「稼働中の他の Job」と数えて 3 時間待つので、待たずに失敗させる
+        print("gate: SELF_JOB is empty (label batch.kubernetes.io/job-name is missing)", flush=True)
+        sys.exit(2)
+
+    ctx = ssl.create_default_context(cafile=SA + "/ca.crt") if API.startswith("https") else None
+
+
+    def get(path):
+        with open(SA + "/token") as f:
+            tok = f.read().strip()
+        req = urllib.request.Request(API + path, headers={"Authorization": "Bearer " + tok})
+        with urllib.request.urlopen(req, context=ctx, timeout=30) as r:
+            return json.load(r)
+
+
+    def since(s):
+        return time.time() - datetime.fromisoformat(s.replace("Z", "+00:00")).astimezone(timezone.utc).timestamp()
+
+
+    def is_running(job):
+        st = job.get("status") or {}
+        if not st.get("active"):
+            return False
+        return not any(c.get("type") in ("Complete", "Failed") and c.get("status") == "True" for c in st.get("conditions") or [])
+
+
+    def is_self_or_sibling(meta):
+        if meta.get("namespace") != SELF_NS:
+            return False
+        return meta.get("name") == SELF_JOB or (meta.get("labels") or {}).get(SELF_LABEL[0]) == SELF_LABEL[1]
+
+
+    def blockers():
+        out = []
+        nodes = get("/api/v1/nodes")["items"]
+        if not nodes:
+            out.append("no nodes")
+        for n in nodes:
+            name = n["metadata"]["name"]
+            if (n.get("spec") or {}).get("unschedulable"):
+                out.append(name + ": unschedulable")
+            ready = next((c for c in (n.get("status") or {}).get("conditions") or [] if c.get("type") == "Ready"), None)
+            if ready is None or ready.get("status") != "True":
+                out.append(name + ": not Ready")
+            elif since(ready["lastTransitionTime"]) < STABLE:
+                out.append("%s: Ready for %ds" % (name, since(ready["lastTransitionTime"])))
+        for j in get("/apis/batch/v1/jobs")["items"]:
+            m = j["metadata"]
+            if is_running(j) and not is_self_or_sibling(m):
+                out.append("job running: %s/%s" % (m["namespace"], m["name"]))
+        return out
+
+
+    start = time.time()
+    while True:
+        try:
+            b = blockers()
+        except Exception as e:
+            b = ["api error: %s" % e]
+        if not b:
+            print("gate: open", flush=True)
+            sys.exit(0)
+        print("gate: waiting: " + "; ".join(b), flush=True)
+        if time.time() - start > TIMEOUT:
+            print("gate: gave up", flush=True)
+            sys.exit(1)
+        time.sleep(POLL)
+  env:
+  - name: PYTHONDONTWRITEBYTECODE
+    value: "1"
+  - name: STABLE_SECONDS
+    value: "1800"
+  - name: GATE_TIMEOUT_SECONDS
+    value: "10800"
+  - name: SELF_NAMESPACE
+    valueFrom:
+      fieldRef:
+        fieldPath: metadata.namespace
+  - name: SELF_JOB
+    valueFrom:
+      fieldRef:
+        fieldPath: "metadata.labels['batch.kubernetes.io/job-name']"
+  resources:
+    requests:
+      cpu: 10m
+      memory: 32Mi
+    limits:
+      memory: 64Mi
+  securityContext:
+    allowPrivilegeEscalation: false
+    readOnlyRootFilesystem: true
+    runAsNonRoot: true
+    runAsUser: 65534
+    capabilities:
+      drop:
+      - ALL
+    seccompProfile:
+      type: RuntimeDefault

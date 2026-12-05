@@ -1,0 +1,32 @@
+# ノード間の requests の偏りを、CronJob で 30 分ごとに直す（まず dry-run。k8s/apps/descheduler/values.yaml）。
+# chart のバージョンは Kubernetes の minor に合わせる（v0.N ↔ v1.N）。Renovate は承認制（renovate.json）
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: descheduler
+  namespace: argocd
+spec:
+  project: default
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: kube-system
+  sources:
+  - repoURL: https://kubernetes-sigs.github.io/descheduler/
+    chart: descheduler
+    targetRevision: 0.36.0
+    helm:
+      releaseName: descheduler
+      valueFiles:
+      - $values/k8s/apps/descheduler/values.yaml
+  - repoURL: git@github.com:TomayGo/homelab.git
+    targetRevision: main
+    ref: values
+  - repoURL: git@github.com:TomayGo/homelab.git
+    targetRevision: main
+    path: k8s/apps/descheduler/manifests
+  syncPolicy:
+    automated:
+      selfHeal: true
+      prune: false
+    syncOptions:
+    - ServerSideApply=true
