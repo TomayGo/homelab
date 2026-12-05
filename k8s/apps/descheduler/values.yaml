@@ -13,11 +13,14 @@ kind: CronJob
 schedule: "*/30 0-2,5-23 * * *"
 timeZone: Asia/Tokyo
 startingDeadlineSeconds: 300
-successfulJobsHistoryLimit: 3
+# Phase 1a は dry-run のログを 3 日間さかのぼれるようにする（1 日 44 回 × 3 日 = 132 回分に余裕を足して 150 件）。
+# 退避の対象になる Pod の確認はこのログで行うので、本番化（Phase 1b）で dry-run を外すときに、3 / 86400 へ戻す
+successfulJobsHistoryLimit: 150
 failedJobsHistoryLimit: 3
-ttlSecondsAfterFinished: 86400
-# ゲートの上限（3 時間）+ 30 分。chart は concurrencyPolicy: Forbid 固定なので、待っている間の次回起動は飛ばされる。
-# backoffLimit は chart から変えられない（既定の 6）。ゲートが 3 時間で失敗しても作り直された Pod はこの上限で止まる
+ttlSecondsAfterFinished: 259200
+# ゲートは 3 時間待っても開かなければ exit 1 で終わる（下の GATE_TIMEOUT_SECONDS）。
+# Pod は backoffLimit（chart から変えられず、既定の 6）で作り直されるが、再試行を含めた Job 全体が 3.5 時間（12600 秒）に達すると、Job が失敗する。
+# chart は concurrencyPolicy: Forbid 固定なので、待っている間の次回起動は飛ばされる
 activeDeadlineSeconds: 12600
 # ゲートが、descheduler 自身の Job（手動実行を含む）を「稼働中の他の Job」に数えないための目印
 jobLabels:
@@ -33,6 +36,11 @@ resources:
   limits:
     cpu: null
     memory: 128Mi
+
+# chart 既定は system-cluster-critical。N-1 のローリング中にゲートで待っている Pod が、この優先度で通常のワークロードを
+# プリエンプトする事故を避けるため、空にして優先度なし（0）で動かす。
+# descheduler 自身は kube-system のため LowNodeUtilization の対象外で、DefaultEvictor の batch.kubernetes.io/job-name セレクタでも退避から守られる
+priorityClassName: ""
 
 cmdOptions:
   v: 3
@@ -97,7 +105,7 @@ deschedulerPolicy:
         enabled:
         - LowNodeUtilization
 
-# メンテナンス検知ゲート。次の 3 つを満たすまで 60 秒ごとに確かめ、満たしたら exit 0 で descheduler 本体が走る。3 時間待っても満たさなければ exit 1
+# メンテナンス検知ゲート。次の 4 つを満たすまで 60 秒ごとに確かめ、満たしたら exit 0 で descheduler 本体が走る。3 時間待っても満たさなければ exit 1
 #   1. 全ノードが Ready=True で、spec.unschedulable が立っていない
 #   2. 全ノードの Ready の lastTransitionTime が 30 分以上前（ローリングは VM を再起動するので、Ready が遷移する。
 #      ノード間の隙間 = 直前のノードを uncordon した直後 に走らせないための、隙間をまたいで残る信号）
@@ -106,6 +114,9 @@ deschedulerPolicy:
 #      再起動を伴わない cordon → uncordon は痕跡が残らず、uncordon の直後に開く
 #   3. 自分以外に、稼働中（status.active > 0 で、Complete / Failed でない）の Job が無い（PVC バックアップの窓を時刻ではなく実体で判定する）。
 #      自分自身は Downward API の SELF_JOB で、descheduler の他の Job は jobLabels の目印で除外する
+#   4. 現在時刻が 03:00〜04:59 JST（UTC 18:00〜19:59）でない（PVC バックアップの窓）。
+#      CronJob の schedule は窓の中を飛ばすが、02:30 に起動して 03:00 以降までゲートで待った分が、バックアップ Job の合間に開くのを防ぐ
+# 待っても直らないエラー（API が 401 / 403 を返す、API サーバーの証明書を検証できない）は、3 時間待たずにログを出して exit 2 で失敗する。
 # 失敗すると Job が失敗するので、既定の KubeJobFailed（warning）が鳴り、「ノードが 3 時間以上 cordon / NotReady のまま」の通知も兼ねる。
 # nodes の list は chart の ClusterRole にあり、batch/jobs の list は manifests/rbac.yaml で足している。
 # kubectl のイメージは distroless でシェルが無く、backup-tools は private の ghcr（pull 用の Secret が要る）なので、公式の python を使う
@@ -121,9 +132,11 @@ initContainers:
     import ssl
     import sys
     import time
+    import urllib.error
     import urllib.request
     from datetime import datetime, timezone
 
+    # SA_DIR / API_URL / POLL_SECONDS / TEST_NOW_EPOCH は単体試験用。chart の env には置かず、既定値で動かす
     SA = os.environ.get("SA_DIR", "/var/run/secrets/kubernetes.io/serviceaccount")
     API = os.environ.get("API_URL", "https://kubernetes.default.svc")
     STABLE = int(os.environ["STABLE_SECONDS"])
@@ -138,15 +151,33 @@ initContainers:
         print("gate: SELF_JOB is empty (label batch.kubernetes.io/job-name is missing)", flush=True)
         sys.exit(2)
 
+    # 試験用: http の API_URL（モックの API サーバー）のときは TLS を使わない。本番は常に https
     ctx = ssl.create_default_context(cafile=SA + "/ca.crt") if API.startswith("https") else None
+
+
+    class Fatal(Exception):
+        # 待っても直らないエラー。3 時間待たずに失敗させる
+        pass
 
 
     def get(path):
         with open(SA + "/token") as f:
             tok = f.read().strip()
         req = urllib.request.Request(API + path, headers={"Authorization": "Bearer " + tok})
-        with urllib.request.urlopen(req, context=ctx, timeout=30) as r:
-            return json.load(r)
+        try:
+            with urllib.request.urlopen(req, context=ctx, timeout=30) as r:
+                return json.load(r)
+        except urllib.error.HTTPError as e:
+            # HTTPError は URLError の子なので先に拾う
+            if e.code in (401, 403):
+                raise Fatal("API returned HTTP %d (token or RBAC is wrong)" % e.code)
+            raise
+        except urllib.error.URLError as e:
+            if isinstance(e.reason, ssl.SSLCertVerificationError):
+                raise Fatal("API server certificate verification failed: %s" % e.reason)
+            raise
+        except ssl.SSLCertVerificationError as e:
+            raise Fatal("API server certificate verification failed: %s" % e)
 
 
     def since(s):
@@ -166,8 +197,16 @@ initContainers:
         return meta.get("name") == SELF_JOB or (meta.get("labels") or {}).get(SELF_LABEL[0]) == SELF_LABEL[1]
 
 
+    def in_backup_window():
+        # 03:00〜04:59 JST は UTC 18:00〜19:59。TEST_NOW_EPOCH は試験用の時刻の固定
+        now = float(os.environ.get("TEST_NOW_EPOCH") or time.time())
+        return datetime.fromtimestamp(now, timezone.utc).hour in (18, 19)
+
+
     def blockers():
         out = []
+        if in_backup_window():
+            out.append("backup window (03:00-04:59 JST)")
         nodes = get("/api/v1/nodes")["items"]
         if not nodes:
             out.append("no nodes")
@@ -191,6 +230,9 @@ initContainers:
     while True:
         try:
             b = blockers()
+        except Fatal as e:
+            print("gate: fatal, not retrying: %s" % e, flush=True)
+            sys.exit(2)
         except Exception as e:
             b = ["api error: %s" % e]
         if not b:
