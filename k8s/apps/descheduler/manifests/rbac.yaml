@@ -1,0 +1,24 @@
+# メンテナンス検知ゲート（values.yaml の initContainers）が、全 namespace の Job を見るための権限。
+# nodes と pods の get / list は chart の ClusterRole（descheduler）にあるが、batch/jobs は無い。
+# ServiceAccount は chart が作る（kube-system の descheduler）
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: descheduler-maintenance-gate
+rules:
+- apiGroups: [batch]
+  resources: [jobs]
+  verbs: [get, list]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: descheduler-maintenance-gate
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: descheduler-maintenance-gate
+subjects:
+- kind: ServiceAccount
+  name: descheduler
+  namespace: kube-system

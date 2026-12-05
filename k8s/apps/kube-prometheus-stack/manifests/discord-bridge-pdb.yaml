@@ -1,0 +1,11 @@
+# descheduler（k8s/apps/descheduler）が 2 台を同じ回に退避しないようにする（アラート通知が両方同時に止まるのを防ぐ）。手動の drain にも効く
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: discord-bridge
+  namespace: monitoring
+spec:
+  maxUnavailable: 1
+  selector:
+    matchLabels:
+      app: discord-bridge

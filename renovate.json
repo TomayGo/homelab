@@ -158,6 +158,20 @@
       "enabled": false
     },
     {
+      "description": "descheduler の minor は Kubernetes の minor に合わせる（v0.N ↔ v1.N）。k8s を上げるときに一緒に上げる。勝手に次の minor の PR が来ないよう、minor / major は Dependency Dashboard で承認してから PR を作る（0.36.x の patch は通常どおり更新する）",
+      "matchManagers": [
+        "argocd"
+      ],
+      "matchDepNames": [
+        "descheduler"
+      ],
+      "matchUpdateTypes": [
+        "minor",
+        "major"
+      ],
+      "dependencyDashboardApproval": true
+    },
+    {
       "description": "メジャーアップデートは Dependency Dashboard で承認してから PR を作る",
       "matchUpdateTypes": [
         "major"
