@@ -1,1 +1,6 @@
 node_exporter_version: "1.13.1"
+
+# textfile collector のディレクトリのグループとモード。root 以外が .prom を書くホストだけ変える
+# （bastion は playbooks/bastion.yml で t3 / 2775 を渡す）
+node_exporter_textfile_group: root
+node_exporter_textfile_mode: "0755"

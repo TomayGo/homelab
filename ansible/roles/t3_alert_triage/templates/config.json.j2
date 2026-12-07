@@ -1,0 +1,20 @@
+{
+  "dry_run": {{ t3_alert_triage_dry_run | bool | to_json }},
+  "stage2_enabled": {{ t3_alert_triage_stage2_enabled | bool | to_json }},
+  "cooldown_seconds": {{ t3_alert_triage_cooldown_seconds | int | to_json }},
+  "max_concurrent": {{ t3_alert_triage_max_concurrent | int | to_json }},
+  "max_per_hour": {{ t3_alert_triage_max_per_hour | int | to_json }},
+  "max_per_day": {{ t3_alert_triage_max_per_day | int | to_json }},
+  "resolved_dedupe_seconds": {{ t3_alert_triage_resolved_dedupe_seconds | int | to_json }},
+  "max_sends_per_incident": {{ t3_alert_triage_max_sends_per_incident | int | to_json }},
+  "model": {{ t3_alert_triage_model | to_json }},
+  "provider": {{ t3_alert_triage_provider | to_json }},
+  "effort": {{ t3_alert_triage_effort | to_json }},
+  "project": {{ t3_alert_triage_project | to_json }},
+  "alertmanager_proxy_path": {{ t3_alert_triage_alertmanager_proxy_path | to_json }},
+  "kubectl": "/usr/local/bin/kubectl",
+  "t3": "/usr/local/bin/t3",
+  "state_dir": {{ (t3_alert_triage_home ~ '/.local/state/t3-alert-poller') | to_json }},
+  "metrics_path": {{ (t3_alert_triage_textfile_dir ~ '/t3_alert_poller.prom') | to_json }},
+  "prompt_template": {{ (t3_alert_triage_home ~ '/alert-triage/prompt.md.tmpl') | to_json }}
+}

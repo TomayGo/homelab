@@ -91,7 +91,7 @@ guests:
     name: bastion
     cores: 2
     cpu: host
-    memory: 2048
+    memory: 4096
     balloon: 0
     agent: enabled=1
     onboot: 1

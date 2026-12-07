@@ -1,6 +1,6 @@
 name: lint
 
-# 書式と文法だけを見る。クラスタにもホストにも触らず、秘密情報（age 鍵）も使わない。
+# 書式と文法と、標準ライブラリだけで動く単体テストを見る。クラスタにもホストにも触らず、秘密情報（age 鍵）も使わない。
 # 設定は「いまのツリーが通る水準」から始めている: .yamllint / .shellcheckrc / ruff.toml / ansible/.ansible-lint
 # ツールの版は下の env に固定してある。Renovate は uses: の行しか上げないので、ツールを上げるときは手で書き換える。
 
@@ -83,6 +83,17 @@ jobs:
           python-version: ${{ env.PYTHON_VERSION }}
       - run: pip install "ruff==${RUFF_VERSION}"
       - run: ruff check --output-format=github
+
+  python-test:
+    name: unittest
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+      # 標準ライブラリだけで動くテスト（bastion の poller.py）
+      - run: python3 -m unittest discover -s ansible/roles/t3_alert_triage/tests -v
 
   ansible:
     name: ansible-lint

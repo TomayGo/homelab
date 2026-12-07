@@ -8,6 +8,9 @@
   gather_facts: true
   roles:
     - { role: iac_tools, tags: [iac_tools] }
-    - { role: node_exporter, tags: [node_exporter] }
+    # textfile collector は t3_alert_triage のポーラー（ユーザー t3、sudo なし）も書く
+    - { role: node_exporter, node_exporter_textfile_group: t3, node_exporter_textfile_mode: "2775", tags: [node_exporter] }
     # pvectl を bastion から動かす（off-cluster）。PVE 3 ノードに同じ版を入れてから流す（docs/phase5.md）。初回は --tags iac_tools,pvectl（tmux などは iac_tools が入れる）、以降は --tags pvectl だけでも流せる
     - { role: pvectl, pvectl_role: offcluster, tags: [pvectl] }
+    # 自動アラートトリアージ（ユーザー t3 の T3 Code と 60 秒周期のポーラー）。資格情報と timer の enable は手で行う（docs/manual-ops.md）
+    - { role: t3_alert_triage, tags: [t3_alert_triage] }

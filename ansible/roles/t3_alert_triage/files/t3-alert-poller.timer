@@ -1,0 +1,11 @@
+[Unit]
+Description=Run the T3 alert triage poller every 60 seconds
+
+[Timer]
+# OnUnitActiveSec だけでは 1 回目が起動しないので、OnStartupSec も要る
+OnStartupSec=60s
+OnUnitActiveSec=60s
+AccuracySec=5s
+
+[Install]
+WantedBy=timers.target
