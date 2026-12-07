@@ -23,8 +23,9 @@ from urllib.parse import urlsplit
 EXCLUDED_ALERTNAMES = re.compile(r"Watchdog|InfoInhibitor|R2.*FreeTier.*|T3AlertPoller.*")
 EXCLUDED_SEVERITIES = frozenset({"info", "none"})
 SEVERITY_RANK = {"critical": 0, "warning": 1}
-# 同時実行の上限に数える状態。"waiting"（人の回答待ちなど）を数えると、1 本の放置で起票が止まり続ける
-BUSY_STATUSES = frozenset({"preparing", "queued", "starting", "running"})
+# 同時実行の上限に数えない状態（実行が止まっている）。ここにない状態は、知らないものも含めて実行中として数える。
+# "waiting"（人の回答待ちなど）や失敗して終わったスレッドを数えると、1 本の放置で起票が止まり続ける
+IDLE_STATUSES = frozenset({"idle", "completed", "waiting", "interrupted", "failed", "cancelled", "rolled_back"})
 TITLE_PREFIX = "[Alert] "
 PAUSE_ALERTNAME = "T3RelayPause"
 # 前回の観測からこれより長く空いたら（停止や取得失敗）、安定化をやり直す
@@ -68,6 +69,7 @@ class Config:
     state_dir: str
     metrics_path: str
     prompt_template: str
+    ip_to_node: dict
 
 
 def load_config(path):
@@ -118,6 +120,11 @@ def fingerprint(alert):
     return alert.get("fingerprint") or json.dumps(alert.get("labels") or {}, sort_keys=True)
 
 
+def seen_key(alert):
+    """安定化の単位。解消して再発したアラートは startsAt が変わるので、観測をやり直す。"""
+    return f"{fingerprint(alert)}@{alert.get('startsAt') or ''}"
+
+
 def instance_host(instance):
     """instance ラベルから :port を落とす。IPv4、[IPv6]:port、素の IPv6、URL に対応する。"""
     if "://" in instance:
@@ -129,16 +136,22 @@ def instance_host(instance):
     return instance.rsplit(":", 1)[0]
 
 
-def group_key(labels):
+def group_key(labels, ip_to_node):
     namespace = labels.get("namespace", "").strip()
     node = labels.get("node", "").strip()
+    job = labels.get("job", "")
+    alertname = labels.get("alertname", "") or "unknown"
+    instance = labels.get("instance", "").strip()
+    # クラスタ内の node-exporter と、ノードを対象にするアラートの namespace は、対象ではなく exporter のもの
+    if job == "node-exporter" or (node and alertname.startswith(("KubeNode", "Kubelet"))):
+        namespace = ""
+    # kube-state-metrics 由来の instance は、障害の対象ではなく kube-state-metrics の Pod を指す
+    if not node and instance and job != "kube-state-metrics":
+        node = ip_to_node.get(instance_host(instance), "")
     if namespace or node:
         return f"ns={namespace or '-'}|node={node or '-'}"
-    # kube-state-metrics 由来の instance は、障害の対象ではなく kube-state-metrics の Pod を指す
-    alertname = labels.get("alertname", "") or "unknown"
-    if labels.get("job") == "kube-state-metrics" or alertname.startswith("Kube"):
+    if job == "kube-state-metrics" or alertname.startswith("Kube"):
         return f"cluster={alertname}"
-    instance = labels.get("instance", "").strip()
     if instance:
         return f"host={instance_host(instance)}"
     return f"global={alertname}"
@@ -330,7 +343,8 @@ def alerts_json(alerts):
         )
     if len(ordered) > MAX_ALERTS_IN_PROMPT:
         items.append({"omitted_alerts": len(ordered) - MAX_ALERTS_IN_PROMPT})
-    return json.dumps(items, ensure_ascii=False, indent=2)
+    # バッククォートは JSON のエスケープにして、アラートの文章がコードフェンスを閉じられないようにする
+    return json.dumps(items, ensure_ascii=False, indent=2).replace("`", "\\u0060")
 
 
 def stage2_rules(cfg):
@@ -403,12 +417,18 @@ def rate_limited(cfg, history, now):
     return last_hour >= cfg.max_per_hour or last_day >= cfg.max_per_day
 
 
+def is_busy(thread):
+    status = thread.get("status")
+    # "waiting" でも、バックグラウンドのタスクが残っていれば動いている
+    return status not in IDLE_STATUSES or (status == "waiting" and bool(thread.get("pendingBackgroundTasks")))
+
+
 def count_busy(state, threads):
     mine = {incident["thread_id"] for incident in state["incidents"].values() if incident["thread_id"]}
     return sum(
         1
         for t in threads
-        if t.get("status") in BUSY_STATUSES and (t.get("threadId") in mine or str(t.get("title", "")).startswith(TITLE_PREFIX))
+        if is_busy(t) and (t.get("threadId") in mine or str(t.get("title", "")).startswith(TITLE_PREFIX))
     )
 
 
@@ -426,14 +446,14 @@ def run_cycle(cfg, state, now, run, save):
     state["history"] = [h for h in state["history"] if h["ts"] > now - 86400]
 
     targets = [a for a in alerts if is_target(a)]
-    active = {fingerprint(a): a for a in targets if is_active(a)}
+    active = {seen_key(a): a for a in targets if is_active(a)}
     previous = state["seen"] if now - state["seen_at"] <= STABLE_MAX_GAP_SECONDS else {}
-    state["seen"] = {fp: previous.get(fp, now) for fp in active}
+    state["seen"] = {k: previous.get(k, now) for k in active}
     state["seen_at"] = now
     groups = {}
-    for fp, alert in active.items():
-        if fp in previous:
-            groups.setdefault(group_key(alert.get("labels") or {}), []).append(alert)
+    for k, alert in active.items():
+        if k in previous:
+            groups.setdefault(group_key(alert.get("labels") or {}, cfg.ip_to_node), []).append(alert)
 
     t3 = T3(cfg, run)
     threads = []
@@ -447,7 +467,7 @@ def run_cycle(cfg, state, now, run, save):
     if t3_ok:
         adopt_pending(state, threads)
     # 解消の判定には Silence 中のアラートも数える（人が Silence しただけで解消扱いにしない）
-    present = {group_key(a.get("labels") or {}) for a in targets}
+    present = {group_key(a.get("labels") or {}, cfg.ip_to_node) for a in targets}
     expire_incidents(cfg, state, present, threads_by_id, t3_ok, now)
 
     log(f"alerts={len(alerts)} active_targets={len(active)} stable_groups={len(groups)} hold={hold or '-'} dry_run={cfg.dry_run}")
@@ -459,10 +479,26 @@ def run_cycle(cfg, state, now, run, save):
     ok = t3_ok
     busy = count_busy(state, threads)
     limited = []
-    order = sorted(groups, key=lambda k: (min(severity_order(a) for a in groups[k])[0], min(state["seen"][fingerprint(a)] for a in groups[k]), k))
+    order = sorted(groups, key=lambda k: (min(severity_order(a) for a in groups[k])[0], min(state["seen"][seen_key(a)] for a in groups[k]), k))
     for key in order:
         members = groups[key]
         incident = state["incidents"].get(key)
+        known = []
+        if incident is not None:
+            added = [n for n in alertnames(members) if n not in incident["alertnames"]]
+            if not added:
+                continue
+            if cfg.dry_run and not incident["dry_run"]:
+                # 本番の記録（追記の回数、起票済みの alertname）は、dry-run では変えない
+                log(f"DRY-RUN keep live incident: {key} +{', '.join(added)}")
+                continue
+            thread = None if cfg.dry_run else threads_by_id.get(incident["thread_id"])
+            if thread is not None and thread.get("settled"):
+                # settled 済みのスレッドには追記せず、新しいインシデントにする。前の alertname は引き継ぐ（交互の再起票を防ぐ）
+                known = incident["alertnames"]
+                incident = None
+            elif incident["sends"] >= cfg.max_sends_per_incident or (thread is None and not cfg.dry_run):
+                continue
         if incident is None:
             if busy >= cfg.max_concurrent:
                 log(f"wait (running={busy}): {key}")
@@ -475,20 +511,11 @@ def run_cycle(cfg, state, now, run, save):
                     log(f"rate limited: {key}")
                 limited.append(key)
                 continue
-            ok = start_incident(cfg, state, t3, key, members, now, save) and ok
+            ok = start_incident(cfg, state, t3, key, members, known, now, save) and ok
             busy += 1
         else:
-            added = [n for n in alertnames(members) if n not in incident["alertnames"]]
-            if not added or incident["sends"] >= cfg.max_sends_per_incident:
-                continue
-            thread_busy = False
-            if not cfg.dry_run:
-                thread = threads_by_id.get(incident["thread_id"])
-                if thread is None or thread.get("settled"):
-                    continue
-                thread_busy = thread.get("status") in BUSY_STATUSES
             # 実行中のスレッドへの追記は次のターンに積まれるだけ。止まっているスレッドへの追記は実行が 1 本増える
-            if not thread_busy:
+            if cfg.dry_run or not is_busy(thread):
                 if busy >= cfg.max_concurrent:
                     log(f"wait (running={busy}): {key} +{', '.join(added)}")
                     continue
@@ -498,14 +525,14 @@ def run_cycle(cfg, state, now, run, save):
     return ok
 
 
-def start_incident(cfg, state, t3, key, alerts, now, save):
+def start_incident(cfg, state, t3, key, alerts, known, now, save):
     title = make_title(key, alerts)
     prompt = render_prompt(cfg, key, alerts)
     incident = {
         "title": title,
         "thread_id": None,
         "created_at": now,
-        "alertnames": alertnames(alerts),
+        "alertnames": sorted(set(known) | set(alertnames(alerts))),
         "sends": 0,
         "resolved_at": None,
         "dry_run": cfg.dry_run,

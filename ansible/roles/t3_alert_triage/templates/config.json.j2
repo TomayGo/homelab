@@ -16,5 +16,6 @@
   "t3": "/usr/local/bin/t3",
   "state_dir": {{ (t3_alert_triage_home ~ '/.local/state/t3-alert-poller') | to_json }},
   "metrics_path": {{ (t3_alert_triage_textfile_dir ~ '/t3_alert_poller.prom') | to_json }},
-  "prompt_template": {{ (t3_alert_triage_home ~ '/alert-triage/prompt.md.tmpl') | to_json }}
+  "prompt_template": {{ (t3_alert_triage_home ~ '/alert-triage/prompt.md.tmpl') | to_json }},
+  "ip_to_node": {{ t3_alert_triage_ip_to_node | to_json }}
 }

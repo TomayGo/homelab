@@ -144,25 +144,16 @@
     - { name: t3, dir: "t3-{{ t3_alert_triage_t3_version }}" }
     - { name: claude, dir: "claude-{{ t3_alert_triage_claude_version }}" }
 
-# --- t3 のホームと textfile collector ---
+# --- t3 のホーム（textfile collector の権限は node_exporter ロールが持つ。playbooks/bastion.yml で値を渡す）---
 - name: Report instead of configuring (check mode) the home of the triage user
   ansible.builtin.debug:
-    msg: "would configure {{ t3_alert_triage_home }} and {{ t3_alert_triage_textfile_dir }} after creating the user"
+    msg: "would configure {{ t3_alert_triage_home }} after creating the user"
   changed_when: true
   when: ansible_check_mode and t3_alert_triage_user_id.rc != 0
 
 - name: Files of the triage user
   when: not ansible_check_mode or t3_alert_triage_user_id.rc == 0
   block:
-    # sudo を与えずに .prom を書けるようにする。playbooks/bastion.yml は node_exporter ロールにも同じ値を渡す
-    - name: Textfile collector directory writable by the triage group
-      ansible.builtin.file:
-        path: "{{ t3_alert_triage_textfile_dir }}"
-        state: directory
-        owner: root
-        group: "{{ t3_alert_triage_user }}"
-        mode: "2775"
-
     # 親から順に並べる（途中のディレクトリが root の所有にならないように）
     - name: Directories of the triage user
       ansible.builtin.file:
@@ -183,41 +174,59 @@
         - { path: .kube, mode: "0700" }
         - { path: .talos, mode: "0700" }
         - { path: .ssh, mode: "0700" }
-        - { path: alert-triage, mode: "0755" }
         - { path: worktrees, mode: "0755" }
       loop_control:
         label: "{{ item.path }}"
+
+    # ポーラーの一式と claude のルール・設定は root の所有にする（エージェントが誤って書き換えないように）
+    - name: Directory of the poller
+      ansible.builtin.file:
+        path: "{{ t3_alert_triage_home }}/alert-triage"
+        state: directory
+        owner: root
+        group: "{{ t3_alert_triage_user }}"
+        mode: "0755"
 
     - name: Poller script
       ansible.builtin.copy:
         src: poller.py
         dest: "{{ t3_alert_triage_home }}/alert-triage/poller.py"
-        owner: "{{ t3_alert_triage_user }}"
-        group: "{{ t3_alert_triage_user }}"
-        mode: "0755"
+        owner: root
+        group: root
+        mode: "0644"
 
     # プレースホルダは $名前（ポーラーが埋める）。Jinja の式は書いていない
     - name: Prompt template
       ansible.builtin.template:
         src: prompt.md.tmpl
         dest: "{{ t3_alert_triage_home }}/alert-triage/prompt.md.tmpl"
-        owner: "{{ t3_alert_triage_user }}"
-        group: "{{ t3_alert_triage_user }}"
+        owner: root
+        group: root
         mode: "0644"
 
     - name: Poller config
       ansible.builtin.template:
         src: config.json.j2
         dest: "{{ t3_alert_triage_home }}/alert-triage/config.json"
-        owner: "{{ t3_alert_triage_user }}"
-        group: "{{ t3_alert_triage_user }}"
+        owner: root
+        group: root
         mode: "0644"
 
     - name: Operating rules for claude
       ansible.builtin.copy:
         src: CLAUDE.md
         dest: "{{ t3_alert_triage_home }}/.claude/CLAUDE.md"
-        owner: "{{ t3_alert_triage_user }}"
+        owner: root
+        group: "{{ t3_alert_triage_user }}"
+        mode: "0644"
+
+    # claude の自動更新が ~/.local/bin に新しい版を入れて、固定版を隠さないようにする。このファイルは毎回上書きする
+    - name: Settings of claude
+      ansible.builtin.copy:
+        content: |
+          {"env": {"DISABLE_AUTOUPDATER": "1"}}
+        dest: "{{ t3_alert_triage_home }}/.claude/settings.json"
+        owner: root
         group: "{{ t3_alert_triage_user }}"
         mode: "0644"
 

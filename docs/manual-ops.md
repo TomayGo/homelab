@@ -24,7 +24,7 @@ Ansible、OpenTofu、kubectl などを流す起点は、HA の踏み台VM `basti
 
 #### 初回セットアップ（bastionで。再作成した後も同じ）
 
-1. RAMを4GiBにする：`cd /opt/homelab/ansible && ansible-playbook playbooks/guests.yml --check --diff`で差分（`memory`）を確かめて本適用し、PVEノードで`qm reboot 110`を実行する（再起動するまで反映されない）
+1. RAMを4GiBにする：`cd /opt/homelab/ansible && ansible-playbook playbooks/guests.yml --check --diff`で差分（`memory`）を確かめて本適用し、PVEノードで`qm reboot 110`を実行する（再起動するまで反映されない）。起動したら、そのノードで`qm pending 110`を実行して、`cur memory: 4096`で保留中の変更（`new memory`）がないことを確かめる
 2. `ansible-playbook playbooks/bastion.yml -c local --check --diff`で確かめて本適用する
 3. 資格情報を置く（`root`で。Repoには入れない。vzdumpのアーカイブには入る）
 
@@ -57,10 +57,12 @@ Ansible、OpenTofu、kubectl などを流す起点は、HA の踏み台VM `basti
 
 値は`ansible/roles/t3_alert_triage/defaults/main.yml`をPRで書き換えて、`ansible-playbook playbooks/bastion.yml -c local --tags t3_alert_triage`で反映する（次の周期から効く）。
 
+`files/t3code-10-triage.conf`を変えたときは、playbookは`daemon-reload`までしかしない。実行中のスレッドがないことを確かめて、`systemctl --user -M t3@ restart t3code.service`で反映する。
+
 1. **Dry-Run**（既定。`t3_alert_triage_dry_run: true`）：起票せず、`DRY-RUN would start: …`をログに出す。数日か、次の`pvectl`の保守まで見て、グルーピングと保留の判定を確かめる
-2. **Stage 0/1**：`t3_alert_triage_dry_run: false`。読み取り調査と自動`settle`まで。`gh`にトークンを入れなければ、pushはできない
+2. **Stage 0/1**：`t3_alert_triage_dry_run: false`。読み取り調査と自動`settle`まで。`gh`にトークンを入れなければ、pushはできない。Dry-Runの記録は引き継がないので、切り替えた直後に、そのとき発報中のグループが起票される（同時1本、1時間に3本まで）。残したくない発報は、先に片付けるかSilenceする
 3. **Stage 2**：次の2つを済ませてから、`t3_alert_triage_stage2_enabled: true`
-   - GitHubのruleset `protect-main`に「Require a pull request before merging」を足す。下のトークンは持ち主本人として動くので、bypass listに持ち主や管理者ロールを入れると、トークンのpushも通るおそれがある。PRを必須にしても、承認を必須にしなければ、トークンで自分のPRをマージできる（マージの禁止は指示だけで守っている）
+   - GitHubのruleset `protect-main`を、「PR必須、承認0件、bypassなし」にする（下の「`protect-main`の設定」）。下のトークンは持ち主本人として動くので、bypass listに持ち主や管理者ロールを入れると、トークンのpushも通るおそれがある。承認は0件なので、トークンで自分のPRをマージできる（マージの禁止は指示だけで守っている）
    - `TomayGo/homelab`だけを対象にしたFine-grained PAT（`Contents`と`Pull requests`がRead and write、`Metadata`がRead。`Workflows`は付けない）を発行し、`t3`のシェルで登録する
 
      ```sh
@@ -70,10 +72,50 @@ Ansible、OpenTofu、kubectl などを流す起点は、HA の踏み台VM `basti
      git config --global user.email '<GitHub の noreply アドレス>'
      ```
 
+#### `protect-main`の設定
+
+持ち主の端末で行う（bastionの`t3`のトークンには、この権限を付けない）。いまの規則（force pushの禁止、ブランチ削除の禁止）は残し、PR必須を足す。bypassがないので、持ち主も`main`に直接pushできなくなる。
+
+- Web UI：リポジトリの Settings → Rules → Rulesets → `protect-main`
+  1. Enforcement statusが`Active`、Target branchesが`Default`、Bypass listが空であることを確かめる
+  2. Branch rulesの「Require a pull request before merging」を有効にし、Required approvalsを`0`、下の追加の項目はすべて外す
+  3. 「Restrict deletions」と「Block force pushes」は有効のまま、Save changes
+- `gh api`（`PUT`はruleset全体を置き換えるので、先に`GET`で規則が増えていないことを確かめる）
+
+  ```sh
+  ID=$(gh api repos/TomayGo/homelab/rulesets --jq '.[] | select(.name=="protect-main") | .id')
+  gh api repos/TomayGo/homelab/rulesets/$ID
+  gh api -X PUT repos/TomayGo/homelab/rulesets/$ID --input - <<'EOF'
+  {
+    "name": "protect-main",
+    "target": "branch",
+    "enforcement": "active",
+    "bypass_actors": [],
+    "conditions": { "ref_name": { "include": ["~DEFAULT_BRANCH"], "exclude": [] } },
+    "rules": [
+      { "type": "deletion" },
+      { "type": "non_fast_forward" },
+      {
+        "type": "pull_request",
+        "parameters": {
+          "required_approving_review_count": 0,
+          "dismiss_stale_reviews_on_push": false,
+          "require_code_owner_review": false,
+          "require_last_push_approval": false,
+          "required_review_thread_resolution": false
+        }
+      }
+    ]
+  }
+  EOF
+  gh api repos/TomayGo/homelab/rulesets/$ID --jq '{rules, bypass_actors}'
+  ```
+
 #### 止める、戻す
 
 ```sh
 # 起票と追記だけを止める（ポーラーは動き続ける）。解除は同じ amtool の silence expire <ID>
+# --duration の 24 時間がたつと Silence は切れて、自動で再開する（そのとき発報中なら起票される）。長く止めるときは --duration を延ばすか、下の timer を止める
 kubectl -n monitoring exec alertmanager-kube-prometheus-stack-alertmanager-0 -c alertmanager -- \
   amtool silence add alertname=T3RelayPause --author=manual --comment='stop triage' --duration=24h --alertmanager.url=http://localhost:9093
 # ポーラーを止める（bastion の root で）
@@ -88,7 +130,10 @@ systemctl --user -M t3@ stop t3code.service app-t3code-agents.slice
 - `playbooks/bastion.yml`からロール`t3_alert_triage`と、`node_exporter`のtextfileの指定を外すPR
 - `/var/lib/node_exporter/textfile_collector/t3_alert_poller.prom`の削除
 - PATのrevoke、PVEとsdrの`authorized_keys`から`t3@bastion`の行の削除
+- `t3`のシェルで`gh auth logout`と`claude mcp remove --scope user ai-memory`。`/etc/hosts`と`/etc/cloud/templates/hosts.debian.tmpl`から`ANSIBLE MANAGED BLOCK (t3_alert_triage)`のブロックを消す
+- 作業ツリー`/home/t3/worktrees`の削除（未pushの変更がないことを確かめてから）
 - `loginctl disable-linger t3`と`userdel -r t3`、`/opt/t3-alert-triage`と`/usr/local/bin/{t3,claude}`の削除
+- `gh`をほかで使っていなければ`apt-get purge gh`
 
 ## pvectl（bastionから動かす）
 
