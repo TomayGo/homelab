@@ -325,6 +325,18 @@ additionalPrometheusRulesMap:
         for: 30s
         labels:
           severity: warning
+      # VM の停止→起動後の USB 2 落ちは wifi-usb3-restore（起動時）と wifi-watchdog が直す。
+      # 15 分たっても 480M なら自動復旧が効いていない（上限到達や前回の中断）。journalctl -t wifi-usb3-restore を見る
+      - alert: WifiDongleOnUsb2
+        annotations:
+          description: '{{ $labels.interface }} ({{ $labels.band }}) is linked at {{ $value }}
+            Mbps - automatic USB 3 restore did not work, check journalctl -t wifi-usb3-restore
+            on VM103'
+          summary: Wi-Fi dongle {{ $labels.band }} is stuck on USB 2
+        expr: wifi_usb_speed_mbps < 5000
+        for: 15m
+        labels:
+          severity: warning
     # USB4 メッシュ（pve-1/2/3 の tb0/tb1、OSPF + ECMP）。Ceph の cluster_network と corosync ring1 が乗っている。
     # 1 本切れても残り 2 本で迂回できるので warning、ホストが OSPF の隣接をすべて失ったら critical
     - name: thunderbolt

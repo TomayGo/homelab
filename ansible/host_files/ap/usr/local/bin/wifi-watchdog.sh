@@ -12,6 +12,14 @@
 #        (別バンドへ移っただけのprune)。パスワード違いの1台を拾わないよう、試みた端末が
 #        2台以上か、rtw88の "failed to get tx report" が3件以上あることも条件にする
 #   9/28〜10/11のログで、本物の停止2件だけで発動することを確認した
+#
+# USB 2 (480M) 落ち (2026-09-28, 10-30, 11-04, 12-05)
+#   VMの停止→起動後に5GHz/6GHzのドングルがUSB 2のまま残る。ふだんは起動時の
+#   wifi-usb3-restore.service (hostapdより前) が直す。ここではドングルが遅れて出た場合などの
+#   取りこぼしを拾う。回数の上限とクールダウンは wifi-usb3-restore.sh auto 側で持つ
+#
+# 排他: ドライバを読み直す処理 (このスクリプト、wifi-usb3-restore.sh) は
+#   /run/lock/wifi-ap-driver.lock を取る。取れなければ今回は何もしない
 IF6=wlxccbabd331008
 IF5=wlxd056f28908dc
 STAMP6=/run/wifi-watchdog.last-reload        # 6GHz (旧来のファイル名のまま)
@@ -140,5 +148,24 @@ check_5g() {
     reload_driver "$IF5" 5GHz rtw88_8822bu rtw88_8822b rtw88_usb rtw88_core
 }
 
+# 戻り値: 0=続けてよい / 1=今回ドライバを読み直したので、ほかの判定はしない
+check_usb3() {
+    local rc
+    WIFI_AP_LOCK_HELD=1 /usr/local/bin/wifi-usb3-restore.sh auto
+    rc=$?
+    case "$rc" in
+        20|2) return 1 ;;
+        0|3|4) return 0 ;;
+        *) logger -t wifi-watchdog "wifi-usb3-restore.sh auto exited with ${rc}"; return 0 ;;
+    esac
+}
+
+exec 9> /run/lock/wifi-ap-driver.lock
+if ! flock -n 9; then
+    logger -t wifi-watchdog "another Wi-Fi driver reload is in progress - skipping this run"
+    exit 0
+fi
+
+check_usb3 || exit 0
 check_6g
 check_5g

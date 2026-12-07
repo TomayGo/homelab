@@ -69,6 +69,17 @@ for entry in $IFACES; do
     fi
 done
 
+# --- USBのリンク速度 (2026-12-07追加: VMの停止→起動後にUSB 2のまま残るため。wifi-usb3-restoreが直せなかったら警告) ---
+echo "# HELP wifi_usb_speed_mbps USB link speed of the Wi-Fi dongle in Mbps (480 = USB 2, 5000 = USB 3)"
+echo "# TYPE wifi_usb_speed_mbps gauge"
+for entry in $IFACES; do
+    iface="${entry%%:*}"; band="${entry#*:}"
+    case "$iface" in wlx*) ;; *) continue ;; esac
+    usb_speed=$(cat "/sys/class/net/${iface}/device/../speed" 2>/dev/null)
+    case "$usb_speed" in ''|*[!0-9]*) continue ;; esac
+    echo "wifi_usb_speed_mbps{interface=\"${iface}\", band=\"${band}\"} ${usb_speed}"
+done
+
 echo "# HELP hostapd_clients_total Total connected clients"
 echo "# TYPE hostapd_clients_total gauge"
 for entry in $IFACES; do

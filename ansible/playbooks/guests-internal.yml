@@ -5,3 +5,16 @@
   serial: 1
   roles:
     - host_files
+  tasks:
+    # 新しく置いた unit を systemd に読ませてから enable する
+    - name: Flush handlers (Reload systemd)
+      ansible.builtin.meta: flush_handlers
+
+    # enable だけで起動はしない（起動中に動かしても boot モードは hostapd が動いていれば何もしない）
+    - name: Enable wifi-usb3-restore
+      ansible.builtin.import_role:
+        name: systemd_unit
+        tasks_from: enable
+      vars:
+        systemd_unit_name: wifi-usb3-restore.service
+      when: inventory_hostname == 'ap'
