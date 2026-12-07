@@ -7,12 +7,133 @@
 Ansible、OpenTofu、kubectl などを流す起点は、HA の踏み台VM `bastion`（VMID 110、192.168.1.78、`root`でSSH）。pve-1に依存しないよう、HAのrule `bastion-prefer-pve-2`でpve-2を優先して動かす（`ansible/playbooks/ha.yml`）。
 
 - リポジトリは`/opt/homelab`にある（`scripts/bastion-bootstrap.sh`がcloneする）。作業は`cd /opt/homelab/ansible`や`cd /opt/homelab/tofu/proxmox`から行う
-- 入っているもの：`ansible-core`、Ansibleのコレクション（`/usr/share/ansible/collections`、`ansible/requirements.yml`と同じ版）、`/opt/iac-venv`（proxmoxer）、`kubectl`、`talosctl`、`tofu`、`sops`、`helm`、`kustomize`、`argocd`、`restic`、`ksops`、`age`、`tailscale`。構成は`ansible/playbooks/bastion.yml`（ロール`iac_tools`、`node_exporter`、`pvectl`）。`gh`は入れていない。`pvectl`はv0.3.0から入れる（下の「pvectl（bastionから動かす）」）
+- 入っているもの：`ansible-core`、Ansibleのコレクション（`/usr/share/ansible/collections`、`ansible/requirements.yml`と同じ版）、`/opt/iac-venv`（proxmoxer）、`kubectl`、`talosctl`、`tofu`、`sops`、`helm`、`kustomize`、`argocd`、`restic`、`ksops`、`age`、`tailscale`。構成は`ansible/playbooks/bastion.yml`（ロール`iac_tools`、`node_exporter`、`pvectl`、`t3_alert_triage`）。`t3_alert_triage`は`t3`、`claude`、`gh`も入れる（下の「自動アラートトリアージ」）。`pvectl`はv0.3.0から入れる（下の「pvectl（bastionから動かす）」）
 - 変更は、bastion自身に`cd /opt/homelab/ansible && ansible-playbook playbooks/bastion.yml -c local --check --diff`で確認してから本適用する（自分自身に流すので`-c local`）
 - 秘密情報は、bastionの上に手で置く（Repoには入れない。bastionはvzdumpの対象なので、下の秘密情報はバックアップのアーカイブにも入る。Google Drive側は`rclone crypt`で暗号化されている）：age鍵`~/.config/sops/age/keys.txt`、OpenTofuのstateパスフレーズ`~/.config/homelab/tofu-state-passphrase`。`tofu/proxmox/env.sh`と`tofu/talos/env.sh`は、このパスフレーズを読み込む
 - tailnetへの参加（`tailscale up`）とsshdの設定は、Ansibleで触らない。再作成したら手で行う
 - bastion（110）はvzdumpの対象（`backup-every3d`、下の「vzdumpの定期ジョブとGoogle Drive退避」）。vzdumpのアーカイブからも、Repoからも作り直せる（`docs/recovery.md`の「bastionの再作成」）
 - PVEのAPIの接続先は`proxmox_api_host`（`ansible/group_vars/all/proxmox.sops.yaml`）。pve-1が落ちているときは`docs/recovery.md`の「pve-1が落ちているとき」を見る
+
+### 自動アラートトリアージ（t3_alert_triage）
+
+非特権ユーザー`t3`の60秒周期のポーラー（`/home/t3/alert-triage/poller.py`）がAlertmanagerを読み、発報グループごとにT3 Codeのスレッドを起こす。Alertmanagerの設定とDiscordへの通知は変えていないので、これが止まっても通知は届く。
+
+- 保留（起票も追記もしない。アラートは捨てないので、明けた時点で発報中なら起票される）：`createdBy`が`pvectl`のSilenceがある間と、すべて消えてから15分。手動停止のSilence（下）がある間
+- 上限：同時に1本、1時間に3本、24時間に8本
+- 状態は`/home/t3/.local/state/t3-alert-poller/state.json`、ログは`journalctl _SYSTEMD_USER_UNIT=t3-alert-poller.service`、メトリクスは`t3_alert_poller_*`（このメトリクスを見るアラートルールは、まだない）
+
+#### 初回セットアップ（bastionで。再作成した後も同じ）
+
+1. RAMを4GiBにする：`cd /opt/homelab/ansible && ansible-playbook playbooks/guests.yml --check --diff`で差分（`memory`）を確かめて本適用し、PVEノードで`qm reboot 110`を実行する（再起動するまで反映されない）。起動したら、そのノードで`qm pending 110`を実行して、`cur memory: 4096`で保留中の変更（`new memory`）がないことを確かめる
+2. `ansible-playbook playbooks/bastion.yml -c local --check --diff`で確かめて本適用する
+3. 資格情報を置く（`root`で。Repoには入れない。vzdumpのアーカイブには入る）
+
+   ```sh
+   # root が普段使っている kubeconfig と talosconfig を t3 に写す（別の場所に置いているときは読み替える）
+   install -o t3 -g t3 -m 0600 /root/.kube/config /home/t3/.kube/config
+   install -o t3 -g t3 -m 0600 /root/.talos/config /home/t3/.talos/config
+   # 調査用の鍵は t3 専用に作る（失効を root の鍵と分ける）。homelab_deploy_ed25519 は渡さない
+   runuser -u t3 -- ssh-keygen -t ed25519 -N '' -C t3@bastion -f /home/t3/.ssh/id_ed25519
+   ```
+
+   公開鍵（`/home/t3/.ssh/id_ed25519.pub`）を、PVEノードの`/etc/pve/priv/authorized_keys`と、sdrの`/root/.ssh/authorized_keys`に足す
+4. `machinectl shell t3@`で`t3`のシェルに入り、次を行う
+
+   ```sh
+   # ホスト鍵の指紋を人が確かめて受け入れる（確かめていないと、エージェントの ssh が止まる）
+   for h in pve-1 pve-2 pve-3 sdr ap mc dtv; do ssh root@$h true; done
+   claude auth login
+   claude mcp add --transport http --scope user ai-memory http://ai-memory.ayu-mamba.ts.net/mcp
+   git clone https://github.com/TomayGo/homelab.git ~/homelab
+   t3 service install
+   t3 project add ~/homelab
+   systemctl --user enable --now t3-alert-poller.timer
+   ```
+
+   スレッドの実行モードはT3の既定の`full-access`のままにする（承認を求める設定にすると、自動起票したスレッドが承認待ちで止まる）
+5. 画面をtailnetに公開する（`root`で）：`tailscale serve --bg http://127.0.0.1:3773`（ポートは`t3`のシェルの`t3 status`で確かめる）。端末の登録は、`t3`のシェルで`t3 pair`。T3 Connectと`--lan`は使わない
+
+#### 段階の切り替え
+
+値は`ansible/roles/t3_alert_triage/defaults/main.yml`をPRで書き換えて、`ansible-playbook playbooks/bastion.yml -c local --tags t3_alert_triage`で反映する（次の周期から効く）。
+
+`files/t3code-10-triage.conf`を変えたときは、playbookは`daemon-reload`までしかしない。実行中のスレッドがないことを確かめて、`systemctl --user -M t3@ restart t3code.service`で反映する。
+
+1. **Dry-Run**（既定。`t3_alert_triage_dry_run: true`）：起票せず、`DRY-RUN would start: …`をログに出す。数日か、次の`pvectl`の保守まで見て、グルーピングと保留の判定を確かめる
+2. **Stage 0/1**：`t3_alert_triage_dry_run: false`。読み取り調査と自動`settle`まで。`gh`にトークンを入れなければ、pushはできない。Dry-Runの記録は引き継がないので、切り替えた直後に、そのとき発報中のグループが起票される（同時1本、1時間に3本まで）。残したくない発報は、先に片付けるかSilenceする
+3. **Stage 2**：次の2つを済ませてから、`t3_alert_triage_stage2_enabled: true`
+   - GitHubのruleset `protect-main`を、「PR必須、承認0件、bypassなし」にする（下の「`protect-main`の設定」）。下のトークンは持ち主本人として動くので、bypass listに持ち主や管理者ロールを入れると、トークンのpushも通るおそれがある。承認は0件なので、トークンで自分のPRをマージできる（マージの禁止は指示だけで守っている）
+   - `TomayGo/homelab`だけを対象にしたFine-grained PAT（`Contents`と`Pull requests`がRead and write、`Metadata`がRead。`Workflows`は付けない）を発行し、`t3`のシェルで登録する
+
+     ```sh
+     read -rs T && printf '%s\n' "$T" | gh auth login --with-token; unset T
+     gh auth setup-git
+     git config --global user.name 't3-triage (bastion)'
+     git config --global user.email '<GitHub の noreply アドレス>'
+     ```
+
+#### `protect-main`の設定
+
+持ち主の端末で行う（bastionの`t3`のトークンには、この権限を付けない）。いまの規則（force pushの禁止、ブランチ削除の禁止）は残し、PR必須を足す。bypassがないので、持ち主も`main`に直接pushできなくなる。
+
+- Web UI：リポジトリの Settings → Rules → Rulesets → `protect-main`
+  1. Enforcement statusが`Active`、Target branchesが`Default`、Bypass listが空であることを確かめる
+  2. Branch rulesの「Require a pull request before merging」を有効にし、Required approvalsを`0`、下の追加の項目はすべて外す
+  3. 「Restrict deletions」と「Block force pushes」は有効のまま、Save changes
+- `gh api`（`PUT`はruleset全体を置き換えるので、先に`GET`で規則が増えていないことを確かめる）
+
+  ```sh
+  ID=$(gh api repos/TomayGo/homelab/rulesets --jq '.[] | select(.name=="protect-main") | .id')
+  gh api repos/TomayGo/homelab/rulesets/$ID
+  gh api -X PUT repos/TomayGo/homelab/rulesets/$ID --input - <<'EOF'
+  {
+    "name": "protect-main",
+    "target": "branch",
+    "enforcement": "active",
+    "bypass_actors": [],
+    "conditions": { "ref_name": { "include": ["~DEFAULT_BRANCH"], "exclude": [] } },
+    "rules": [
+      { "type": "deletion" },
+      { "type": "non_fast_forward" },
+      {
+        "type": "pull_request",
+        "parameters": {
+          "required_approving_review_count": 0,
+          "dismiss_stale_reviews_on_push": false,
+          "require_code_owner_review": false,
+          "require_last_push_approval": false,
+          "required_review_thread_resolution": false
+        }
+      }
+    ]
+  }
+  EOF
+  gh api repos/TomayGo/homelab/rulesets/$ID --jq '{rules, bypass_actors}'
+  ```
+
+#### 止める、戻す
+
+```sh
+# 起票と追記だけを止める（ポーラーは動き続ける）。解除は同じ amtool の silence expire <ID>
+# --duration の 24 時間がたつと Silence は切れて、自動で再開する（そのとき発報中なら起票される）。長く止めるときは --duration を延ばすか、下の timer を止める
+kubectl -n monitoring exec alertmanager-kube-prometheus-stack-alertmanager-0 -c alertmanager -- \
+  amtool silence add alertname=T3RelayPause --author=manual --comment='stop triage' --duration=24h --alertmanager.url=http://localhost:9093
+# ポーラーを止める（bastion の root で）
+systemctl --user -M t3@ disable --now t3-alert-poller.timer
+# 実行中のエージェントも止める
+systemctl --user -M t3@ stop t3code.service app-t3code-agents.slice
+```
+
+撤去するときは、timerと`t3code.service`を止めたうえで、次を行う。クラスタ側の切り戻しはない。
+
+- `tailscale serve reset`
+- `playbooks/bastion.yml`からロール`t3_alert_triage`と、`node_exporter`のtextfileの指定を外すPR
+- `/var/lib/node_exporter/textfile_collector/t3_alert_poller.prom`の削除
+- PATのrevoke、PVEとsdrの`authorized_keys`から`t3@bastion`の行の削除
+- `t3`のシェルで`gh auth logout`と`claude mcp remove --scope user ai-memory`。`/etc/hosts`と`/etc/cloud/templates/hosts.debian.tmpl`から`ANSIBLE MANAGED BLOCK (t3_alert_triage)`のブロックを消す
+- 作業ツリー`/home/t3/worktrees`の削除（未pushの変更がないことを確かめてから）
+- `loginctl disable-linger t3`と`userdel -r t3`、`/opt/t3-alert-triage`と`/usr/local/bin/{t3,claude}`の削除
+- `gh`をほかで使っていなければ`apt-get purge gh`
 
 ## pvectl（bastionから動かす）
 

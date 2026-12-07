@@ -7,14 +7,23 @@
     release_binary_version: "{{ node_exporter_version }}"
     release_binary_notify: Restart node_exporter
 
-# textfile collector の置き場。いまは thunderbolt_net の tb-storm-watchdog.sh が書く
+# root 以外のグループを指定したときは、ここで作る（--tags node_exporter だけでも流せるように）
+- name: Group of the textfile collector directory
+  ansible.builtin.group:
+    name: "{{ node_exporter_textfile_group }}"
+    state: present
+  when: node_exporter_textfile_group != 'root'
+
+# textfile collector の置き場。PVE では thunderbolt_net の tb-storm-watchdog.sh など、bastion では t3_alert_triage のポーラーが書く
 - name: /var/lib/node_exporter/textfile_collector
   ansible.builtin.file:
     path: /var/lib/node_exporter/textfile_collector
     state: directory
     owner: root
-    group: root
-    mode: "0755"
+    group: "{{ node_exporter_textfile_group }}"
+    mode: "{{ node_exporter_textfile_mode }}"
+  # 初回の --check では、root 以外を指定したグループがまだ無い（ansible-lint が許す書き方は check mode の判定だけ）
+  ignore_errors: "{{ ansible_check_mode }}"
 
 - name: /etc/systemd/system/node_exporter.service
   ansible.builtin.copy:

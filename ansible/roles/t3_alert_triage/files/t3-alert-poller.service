@@ -1,0 +1,9 @@
+[Unit]
+Description=T3 alert triage poller (Alertmanager to T3 Code threads)
+
+[Service]
+Type=oneshot
+Environment=PATH=/usr/local/bin:/usr/bin:/bin
+ExecStart=/usr/bin/python3 %h/alert-triage/poller.py --config %h/alert-triage/config.json
+# kubectl と t3 には個別のタイムアウトがある。それでも終わらないときの上限
+TimeoutStartSec=600

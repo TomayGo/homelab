@@ -1,0 +1,285 @@
+# bastion に、非特権ユーザー t3 の自動アラートトリアージ（T3 Code、claude、60 秒周期のポーラー）を置く。
+# bootstrap が -c local で流すので ansible.builtin のモジュールだけを使う。--check 対応。
+# iac_tools（kubectl、talosctl）と node_exporter のあとに流す。
+# ここで置かないもの（手で行う。docs/manual-ops.md の「自動アラートトリアージ」）:
+#   資格情報（kubeconfig、talosconfig、SSH 鍵、claude と gh のログイン）、t3 service install、t3 project add、timer の enable
+- name: Supported platform
+  ansible.builtin.assert:
+    that:
+      - ansible_facts.distribution == 'Debian'
+      - ansible_facts.architecture == 'x86_64'
+    fail_msg: "Debian の x86_64 だけに対応している（apt のパッケージ名、固定しているバイナリ）"
+    quiet: true
+
+- name: apt packages
+  ansible.builtin.apt:
+    name: "{{ t3_alert_triage_apt_packages }}"
+    state: present
+    update_cache: true
+    cache_valid_time: 3600
+
+# --- ユーザー ---
+- name: Group of the triage user
+  ansible.builtin.group:
+    name: "{{ t3_alert_triage_user }}"
+    state: present
+
+- name: Triage user
+  ansible.builtin.user:
+    name: "{{ t3_alert_triage_user }}"
+    group: "{{ t3_alert_triage_user }}"
+    home: "{{ t3_alert_triage_home }}"
+    shell: /bin/bash
+    create_home: true
+
+# 初回の --check ではユーザーがまだ無く、owner / group に指定すると失敗する
+- name: Look up the triage user
+  ansible.builtin.command: id -u {{ t3_alert_triage_user }}
+  register: t3_alert_triage_user_id
+  changed_when: false
+  failed_when: false
+  check_mode: false
+
+- name: Linger for the triage user (user units run without a login)
+  ansible.builtin.command: loginctl enable-linger {{ t3_alert_triage_user }}
+  args:
+    creates: /var/lib/systemd/linger/{{ t3_alert_triage_user }}
+
+# --- ai-memory の名前（iac_tools と同じ理由で、cloud-init のテンプレートにも入れる）---
+- name: ai-memory entry in the cloud-init hosts template and /etc/hosts
+  ansible.builtin.blockinfile:
+    path: "{{ item }}"
+    marker: "# {mark} ANSIBLE MANAGED BLOCK (t3_alert_triage)"
+    block: "{{ t3_alert_triage_ai_memory_ip }} {{ t3_alert_triage_ai_memory_host }}"
+    owner: root
+    group: root
+    mode: "0644"
+  loop:
+    - /etc/cloud/templates/hosts.debian.tmpl
+    - /etc/hosts
+
+# --- 単体バイナリ（iac_tools の binary.yml と同じ流儀。t3 は中の一式が要るので、ここで展開する）---
+- name: Directories for binaries
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+  loop:
+    - "{{ t3_alert_triage_dir }}"
+    - "{{ t3_alert_triage_dir }}/cache"
+    - "{{ t3_alert_triage_dir }}/t3-{{ t3_alert_triage_t3_version }}"
+    - "{{ t3_alert_triage_dir }}/claude-{{ t3_alert_triage_claude_version }}"
+
+# tar の先頭が t3 本体なので、展開が終わった印は別のファイルにする
+- name: Installed marker of t3
+  ansible.builtin.stat:
+    path: "{{ t3_alert_triage_dir }}/t3-{{ t3_alert_triage_t3_version }}/.installed"
+  register: t3_alert_triage_t3_marker
+
+- name: Install t3 {{ t3_alert_triage_t3_version }}
+  when: not t3_alert_triage_t3_marker.stat.exists and not ansible_check_mode
+  vars:
+    t3_alert_triage_t3_archive: "{{ t3_alert_triage_dir }}/cache/t3-{{ t3_alert_triage_t3_version }}-linux-x64.tar.gz"
+  block:
+    - name: Download t3
+      ansible.builtin.get_url:
+        url: "https://github.com/pingdotgg/t3code/releases/download/v{{ t3_alert_triage_t3_version }}/t3-{{ t3_alert_triage_t3_version }}-linux-x64.tar.gz"
+        dest: "{{ t3_alert_triage_t3_archive }}"
+        checksum: "sha256:{{ t3_alert_triage_t3_sha256 }}"
+        owner: root
+        group: root
+        mode: "0644"
+
+    - name: Unpack the whole t3 tree
+      ansible.builtin.unarchive:
+        src: "{{ t3_alert_triage_t3_archive }}"
+        dest: "{{ t3_alert_triage_dir }}/t3-{{ t3_alert_triage_t3_version }}"
+        remote_src: true
+        extra_opts:
+          - --strip-components=1
+          - --no-same-owner
+
+    - name: Mark t3 as installed
+      ansible.builtin.copy:
+        content: "{{ t3_alert_triage_t3_sha256 }}\n"
+        dest: "{{ t3_alert_triage_dir }}/t3-{{ t3_alert_triage_t3_version }}/.installed"
+        owner: root
+        group: root
+        mode: "0644"
+
+- name: Installed file of claude
+  ansible.builtin.stat:
+    path: "{{ t3_alert_triage_dir }}/claude-{{ t3_alert_triage_claude_version }}/claude"
+  register: t3_alert_triage_claude_stat
+
+- name: Download claude {{ t3_alert_triage_claude_version }}
+  ansible.builtin.get_url:
+    url: "https://downloads.claude.ai/claude-code-releases/{{ t3_alert_triage_claude_version }}/linux-x64/claude"
+    dest: "{{ t3_alert_triage_dir }}/claude-{{ t3_alert_triage_claude_version }}/claude"
+    checksum: "sha256:{{ t3_alert_triage_claude_sha256 }}"
+    owner: root
+    group: root
+    mode: "0755"
+  when: not t3_alert_triage_claude_stat.stat.exists and not ansible_check_mode
+
+# check mode ではダウンロードしないので、入れる予定を表示する
+- name: Report instead of installing (check mode) the binaries
+  ansible.builtin.debug:
+    msg: "would install {{ item.name }}"
+  changed_when: true
+  when: ansible_check_mode and not (item.installed | bool)
+  loop:
+    - { name: "t3 {{ t3_alert_triage_t3_version }}", installed: "{{ t3_alert_triage_t3_marker.stat.exists }}" }
+    - { name: "claude {{ t3_alert_triage_claude_version }}", installed: "{{ t3_alert_triage_claude_stat.stat.exists }}" }
+
+- name: Symlinks in /usr/local/bin
+  ansible.builtin.file:
+    src: "{{ t3_alert_triage_dir }}/{{ item.dir }}/{{ item.name }}"
+    dest: "/usr/local/bin/{{ item.name }}"
+    state: link
+    force: true
+  loop:
+    - { name: t3, dir: "t3-{{ t3_alert_triage_t3_version }}" }
+    - { name: claude, dir: "claude-{{ t3_alert_triage_claude_version }}" }
+
+# --- t3 のホーム（textfile collector の権限は node_exporter ロールが持つ。playbooks/bastion.yml で値を渡す）---
+- name: Report instead of configuring (check mode) the home of the triage user
+  ansible.builtin.debug:
+    msg: "would configure {{ t3_alert_triage_home }} after creating the user"
+  changed_when: true
+  when: ansible_check_mode and t3_alert_triage_user_id.rc != 0
+
+- name: Files of the triage user
+  when: not ansible_check_mode or t3_alert_triage_user_id.rc == 0
+  block:
+    # 親から順に並べる（途中のディレクトリが root の所有にならないように）
+    - name: Directories of the triage user
+      ansible.builtin.file:
+        path: "{{ t3_alert_triage_home }}/{{ item.path }}"
+        state: directory
+        owner: "{{ t3_alert_triage_user }}"
+        group: "{{ t3_alert_triage_user }}"
+        mode: "{{ item.mode }}"
+      loop:
+        - { path: .config, mode: "0700" }
+        - { path: .config/systemd, mode: "0755" }
+        - { path: .config/systemd/user, mode: "0755" }
+        - { path: .config/systemd/user/t3code.service.d, mode: "0755" }
+        - { path: .local, mode: "0700" }
+        - { path: .local/state, mode: "0700" }
+        - { path: .local/state/t3-alert-poller, mode: "0700" }
+        - { path: .claude, mode: "0700" }
+        - { path: .kube, mode: "0700" }
+        - { path: .talos, mode: "0700" }
+        - { path: .ssh, mode: "0700" }
+        - { path: worktrees, mode: "0755" }
+      loop_control:
+        label: "{{ item.path }}"
+
+    # ポーラーの一式と claude のルール・設定は root の所有にする（エージェントが誤って書き換えないように）
+    - name: Directory of the poller
+      ansible.builtin.file:
+        path: "{{ t3_alert_triage_home }}/alert-triage"
+        state: directory
+        owner: root
+        group: "{{ t3_alert_triage_user }}"
+        mode: "0755"
+
+    - name: Poller script
+      ansible.builtin.copy:
+        src: poller.py
+        dest: "{{ t3_alert_triage_home }}/alert-triage/poller.py"
+        owner: root
+        group: root
+        mode: "0644"
+
+    # プレースホルダは $名前（ポーラーが埋める）。Jinja の式は書いていない
+    - name: Prompt template
+      ansible.builtin.template:
+        src: prompt.md.tmpl
+        dest: "{{ t3_alert_triage_home }}/alert-triage/prompt.md.tmpl"
+        owner: root
+        group: root
+        mode: "0644"
+
+    - name: Poller config
+      ansible.builtin.template:
+        src: config.json.j2
+        dest: "{{ t3_alert_triage_home }}/alert-triage/config.json"
+        owner: root
+        group: root
+        mode: "0644"
+
+    - name: Operating rules for claude
+      ansible.builtin.copy:
+        src: CLAUDE.md
+        dest: "{{ t3_alert_triage_home }}/.claude/CLAUDE.md"
+        owner: root
+        group: "{{ t3_alert_triage_user }}"
+        mode: "0644"
+
+    # claude の自動更新が ~/.local/bin に新しい版を入れて、固定版を隠さないようにする。このファイルは毎回上書きする
+    - name: Settings of claude
+      ansible.builtin.copy:
+        content: |
+          {"env": {"DISABLE_AUTOUPDATER": "1"}}
+        dest: "{{ t3_alert_triage_home }}/.claude/settings.json"
+        owner: root
+        group: "{{ t3_alert_triage_user }}"
+        mode: "0644"
+
+    - name: systemd user units
+      ansible.builtin.copy:
+        src: "{{ item.src }}"
+        dest: "{{ t3_alert_triage_home }}/.config/systemd/user/{{ item.dest }}"
+        owner: "{{ t3_alert_triage_user }}"
+        group: "{{ t3_alert_triage_user }}"
+        mode: "0644"
+      loop:
+        - { src: t3-alert-poller.service, dest: t3-alert-poller.service }
+        - { src: t3-alert-poller.timer, dest: t3-alert-poller.timer }
+        - { src: t3code-10-triage.conf, dest: t3code.service.d/10-triage.conf }
+      loop_control:
+        label: "{{ item.dest }}"
+      notify: Reload systemd user units of the triage user
+
+# --- 手で置く資格情報（このリポジトリと playbook は中身を扱わない）---
+- name: Credentials placed by hand
+  ansible.builtin.stat:
+    path: "{{ t3_alert_triage_home }}/{{ item }}"
+  loop:
+    - .kube/config
+    - .talos/config
+    - .ssh/id_ed25519
+    - .claude/.credentials.json
+  register: t3_alert_triage_credentials
+
+- name: Report credentials to place by hand
+  ansible.builtin.debug:
+    msg: "手で置く: {{ t3_alert_triage_home }}/{{ item.item }}（docs/manual-ops.md の「自動アラートトリアージ」）"
+  when: not item.stat.exists
+  loop: "{{ t3_alert_triage_credentials.results }}"
+  loop_control:
+    label: "{{ item.item }}"
+
+# --- zram（ディスクに書かない圧縮 swap。大きさの変更は再起動で反映する）---
+- name: zram generator config
+  ansible.builtin.copy:
+    content: |
+      [zram0]
+      zram-size = ram / 2
+      compression-algorithm = zstd
+    dest: /etc/systemd/zram-generator.conf
+    owner: root
+    group: root
+    mode: "0644"
+
+- name: zram swap is active
+  ansible.builtin.systemd_service:
+    name: dev-zram0.swap
+    state: started
+    daemon_reload: true
+  # 初回の --check では generator がまだ無く、unit が見つからない
+  ignore_errors: "{{ ansible_check_mode }}"

@@ -1,0 +1,4 @@
+# systemd_service の scope: user は become_user が要り、-c local では不安定なので、root から systemctl で呼ぶ
+- name: Reload systemd user units of the triage user
+  ansible.builtin.command: systemctl --user -M {{ t3_alert_triage_user }}@ daemon-reload # noqa: command-instead-of-module
+  changed_when: true

@@ -5,7 +5,8 @@
 # やること:
 #   1. apt で ansible-core と git を入れる（ここまでは Ansible の外）
 #   2. このリポジトリを clone（あれば fast-forward で更新）
-#   3. playbooks/bastion.yml を自分自身に（-c local）流す。コレクション、IaC のツール、node_exporter、pvectl はここで入る
+#   3. playbooks/bastion.yml を自分自身に（-c local）流す。コレクション、IaC のツール、node_exporter、pvectl、自動アラートトリアージ
+#      （資格情報と timer の enable は手作業。docs/manual-ops.md）はここで入る
 #      再作成直後は PVE へ ssh できない（bastion の鍵が authorized_keys にない。ホスト鍵も未確認）ので、pvectl は
 #      -e pvectl_offcluster_sync=false でバイナリと offcluster.yaml だけを置く。CA と known_hosts は、鍵とホスト鍵を登録したあとで
 #      ansible-playbook playbooks/bastion.yml -c local --tags pvectl を流して取る（docs/recovery.md）
