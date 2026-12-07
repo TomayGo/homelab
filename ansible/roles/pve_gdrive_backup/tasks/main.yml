@@ -71,8 +71,10 @@
     state: mounted
   ignore_errors: "{{ ansible_check_mode }}"
 
-# dump/ には vzdump の平文アーカイブ（0644）が 1 世代残る。vzdump・hook・アップローダーはすべて root で動くので、
-# root 以外（pveproxy の www-data など）からは読めないよう 0700 にする
+# dump/ には vzdump の平文アーカイブ（0644）が 1 世代残るので、root 以外（pveproxy の www-data など）からは
+# 読めないよう 0700 にする。ただし非特権 CT の vzdump は、tar を lxc-usernsexec（UID 100000〜）で動かし、
+# 一時ディレクトリの pct.conf を読む。tmpdir を指定しないと一時ディレクトリは dump/ の下にできて
+# Permission denied で失敗するため、下のタスクで dump/ の外（/var/tmp）に出す
 - name: Create directories for staging dump, config, and state
   ansible.builtin.file:
     path: "{{ item.path }}"
@@ -86,6 +88,14 @@
     - { path: "/var/lib/pve-gdrive-backup", mode: "0700" }
     - { path: "/var/lib/pve-gdrive-backup/uploaded", mode: "0700" }
     - { path: "/var/lib/pve-gdrive-backup/vmids", mode: "0700" }
+
+# /etc/vzdump.conf はノード全体の既定値。snapshot モードの CT で一時ディレクトリに入るのは pct.conf と pct.fw だけだが、
+# suspend モードの CT バックアップは CT 全体をここ（ルート FS 上）へ rsync するので、使うときは空き容量を確かめる
+- name: Set vzdump tmpdir outside the root-only dump directory
+  ansible.builtin.lineinfile:
+    path: /etc/vzdump.conf
+    regexp: '^#?\s*tmpdir:'
+    line: "tmpdir: /var/tmp"
 
 - name: Deploy Google Drive rclone config when SOPS credentials are present
   when: gdrive_backup_client_id is defined
