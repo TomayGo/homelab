@@ -1,0 +1,22 @@
+# VM の停止→起動後に USB 2（480M）で認識された 5GHz / 6GHz ドングルを、hostapd が起動する前に USB 3 へ戻す
+# hostapd とは Before= の順序だけでつなぐ（Requires= にしない）。失敗やタイムアウトでも hostapd は起動する
+# 順序をこの unit 側に書くのは、hostapd.service.d/ の変更が Ansible の Restart hostapd を呼ぶため
+[Unit]
+Description=Move Wi-Fi dongles that came up on USB 2 back to USB 3 before hostapd starts
+Documentation=file:/usr/local/bin/wifi-usb3-restore.sh
+Wants=sys-kernel-debug.mount
+After=systemd-udevd.service systemd-modules-load.service sys-kernel-debug.mount
+Before=hostapd.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/local/bin/wifi-usb3-restore.sh boot
+# 20 = 読み直して USB 3 に戻った。2（USB 2 のまま）、3（ロック）、4（見送り）、1（エラー）は failed として残す
+SuccessExitStatus=20
+# スクリプト内の待ち時間の最悪値（udev 30+10+10 秒、インターフェース 60 秒、ロック 10 秒、USB 3 待ち 30 秒、
+# modprobe）より十分長くする。読み直しの途中で kill されるとモジュールが外れたまま残るため
+TimeoutStartSec=300
+
+[Install]
+WantedBy=multi-user.target
