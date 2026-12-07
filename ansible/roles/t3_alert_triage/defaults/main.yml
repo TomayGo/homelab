@@ -42,7 +42,9 @@ t3_alert_triage_ip_to_node:
   192.168.1.86: sdr
 
 # gh は Debian の apt のもの。systemd-container は machinectl shell t3@ と systemctl --user -M t3@ に使う
+# dbus-user-session は systemctl --user -M t3@ がつなぐユーザーバス
 t3_alert_triage_apt_packages:
+  - dbus-user-session
   - gh
   - git
   - python3

@@ -1,4 +1,9 @@
-# systemd_service の scope: user は become_user が要り、-c local では不安定なので、root から systemctl で呼ぶ
+# systemd_service の scope: user は become_user が要り、-c local では不安定なので、root から runuser で systemctl を呼ぶ。
+# XDG_RUNTIME_DIR を渡すと、ユーザーバスを通さずユーザーマネージャー（linger で起動）のソケットにつながる
 - name: Reload systemd user units of the triage user
-  ansible.builtin.command: systemctl --user -M {{ t3_alert_triage_user }}@ daemon-reload # noqa: command-instead-of-module
+  ansible.builtin.command: runuser -u {{ t3_alert_triage_user }} -- systemctl --user daemon-reload
+  environment:
+    XDG_RUNTIME_DIR: "/run/user/{{ t3_alert_triage_user_id.stdout }}"
   changed_when: true
+  # 初回の --check ではユーザーがまだ無く、UID が空になる
+  when: t3_alert_triage_user_id.rc == 0
