@@ -118,13 +118,15 @@ spec:
               port: http
             periodSeconds: 10
             failureThreshold: 30
-          # 値は仮置き。動かしてから 7 日間の p95 に合わせる
+          # 値は仮置き。768Mi では使用量が上限に張り付き、ルート FS（Ceph RBD）を 1 GB/s 超で読み続けた
+          # （#155 NodeDiskIOSaturation）ので limits を 1.5Gi にした。requests は talos-cp-3 の memory requests が
+          # 約 93% なので据え置く。1.5Gi にも達するようならリークを疑う
           resources:
             requests:
               cpu: 100m
               memory: 384Mi
             limits:
-              memory: 768Mi
+              memory: 1.5Gi
           securityContext:
             allowPrivilegeEscalation: false
             readOnlyRootFilesystem: true
