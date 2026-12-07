@@ -74,6 +74,7 @@ pvesh create /cluster/backup --id backup-every3d --schedule '*-*-1/3 10:00' \
 - 対象外：Talos VM（201〜203）。OpenTofuとArgo CDで作り直せるうえ、PVCはVMのディスクではないのでvzdumpに入らない。CT903（旧NetBox）は2026-10-09に削除した
 - 日付が1、4、7、…、31日の10時に取る。31日のある月は、31日と翌月1日が続けて実行される
 - ローカル（`local-stage`）には直近1世代が残るため、通常のリストアはPVEのGUIからローカルNVMe速度でそのまま戻せる。HA対象の`vm:106`が別ノードへ移動した場合、旧ノードに残ったアップロード済みローカル世代は`pve-gdrive-upload.sh`が自動で掃除する
+- `/var/lib/vz-stage/dump`は`0700 root`（平文のアーカイブをroot以外に読ませない）。非特権CT（500 discordbots）のvzdumpは`tar`を`lxc-usernsexec`（UID 100000〜）で動かすので、一時ディレクトリは`/etc/vzdump.conf`の`tmpdir: /var/tmp`で`dump/`の外に出す（ロール`pve_gdrive_backup`が設定する）
 - Google Drive側の暗号化は`filename_encryption = off`（中身はNaCl SecretBox暗号化、ファイル名は平文＋`.bin`）。**Google DriveのWeb画面から`.bin`を直接ダウンロードしてもそのままでは復号できないため、必ず下の`rclone`（`gdrive_crypt:`）経由で取得する**
 - クラスタから完全に削除したゲストのクラウド側アーカイブは、自動pruneの対象外になりGoogle Drive上に残る（意図した仕様。不要なら手動で`rclone deletefile`する）
 - 初回セットアップ・OAuthトークン再発行：`scripts/enable-gdrive-backup.sh`を実行して`ansible/group_vars/pve/gdrive.sops.yaml`を更新し、`ansible-playbook playbooks/pve.yml --tags pve_gdrive_backup`を流す（GCPのOAuth同意画面は7日失効を避けるため「本番（In production）」、スコープは`drive.file`にする）

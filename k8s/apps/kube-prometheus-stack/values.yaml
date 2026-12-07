@@ -124,7 +124,7 @@ additionalPrometheusRulesMap:
       - alert: VzdumpStageDiskFull
         annotations:
           summary: '{{ $labels.node }} の /var/lib/vz-stage 使用率が {{ $value | printf "%.1f" }}%（1時間継続）'
-          description: 'ls -lh /var/lib/vz-stage/dump と journalctl -u pve-gdrive-upload を確認する'
+          description: 'ls -lh /var/lib/vz-stage/dump と journalctl _SYSTEMD_UNIT=pve-gdrive-upload.service + SYSLOG_IDENTIFIER=pve-gdrive-upload + SYSLOG_IDENTIFIER=vzdump-gdrive-hook を確認する'
         expr: (1 - node_filesystem_avail_bytes{mountpoint="/var/lib/vz-stage"} / node_filesystem_size_bytes)
           * 100 > 90
         for: 1h
@@ -163,7 +163,7 @@ additionalPrometheusRulesMap:
       - alert: VzdumpGdriveSyncFailed
         annotations:
           summary: 'VM/CT {{ $labels.vmid }}（{{ $labels.node }}）のバックアップまたは Google Drive 転送が失敗した'
-          description: '該当ノードで journalctl -u pve-gdrive-upload -t vzdump-gdrive-hook を確認する（2時間おきに自動再試行される）'
+          description: '該当ノードで vzdump 自体の失敗は /var/lib/vz-stage/dump/vzdump-*-{{ $labels.vmid }}-*.log、転送の失敗は journalctl _SYSTEMD_UNIT=pve-gdrive-upload.service + SYSLOG_IDENTIFIER=pve-gdrive-upload + SYSLOG_IDENTIFIER=vzdump-gdrive-hook を確認する（2時間おきに自動再試行されるのは転送だけ）'
         expr: pve_vzdump_gdrive_last_run_success == 0
         for: 30m
         labels:
