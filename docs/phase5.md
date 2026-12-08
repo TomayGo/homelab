@@ -106,9 +106,10 @@ DKMS の out-of-tree ドライバを入れるとカーネル更新のたびに�
 
 USB4 メッシュでは、`thunderbolt_net` のフレーム長（Ethernet + 12B）が 253〜256B のフレームが、受信側で CRC エラーとして捨てられる（3 リンクとも ping で再現）。`thunderbolt_net_pad`ロールは、送信側でこれを 260B に伸ばす DKMS モジュールを入れる。出所、パッチの中身、ソースの差し替えは`ansible/roles/thunderbolt_net_pad/README.md`。
 
-**状態：ロールを追加しただけで、どのノードにも入れていない。** パッチのコンパイルも、260B の実測も、まだしていない（実測で欠落がないのを確かめたのは 257B）。
+**状態：`pve-2`で片方向の A/B 検証（ICMP、UDP の単一フレームと複数フレーム、TCP、`pad_crc_hole`の`N`/`Y`の切り替え）がすべて通った（2026-12-08）。** `pve-1`と`pve-3`はこれから導入する。
 
-- 既定は`tbnet_pad_state: absent`。1 台ずつ`host_vars/pve-X.yml`で`present`にする
+- ロールの既定は`tbnet_pad_state: absent`。`pve-1`〜`pve-3`は`host_vars`で`present`にしてある
+- `thunderbolt_net_pad`を含む流し方（タグなし、または`--tags thunderbolt_net_pad`）で`--limit`を付けないと、3 台すべてに導入され、各ノードの次の再起動で有効になる。導入は`--limit`で 1 台ずつ行う
 - ロールは再起動もモジュールの再読み込みもしない。有効化は`pvectl reboot node pve-X`（`rmmod`は`tb0`と`tb1`が同時に落ち、NHI が wedge する危険もある）
 - 監視は`tbnet_pad_*`の指標と、アラート`TbnetPadNotActive`、`TbnetPadDisabled`
 
@@ -122,7 +123,7 @@ USB4 メッシュでは、`thunderbolt_net` のフレーム長（Ethernet + 12B�
 ### 1 台ずつの適用（`pve-2` → `pve-1` → `pve-3`）
 
 1. そのノードで`dpkg --audit`が空なことを確かめる（保留中のパッケージが`apt`に巻き込まれる）
-2. `host_vars/pve-X.yml`に`tbnet_pad_state: present`を足して PR にする
+2. `host_vars/pve-X.yml`が`tbnet_pad_state: present`になっていることを確かめる
 3. `ansible-playbook playbooks/pve.yml --tags thunderbolt_net_pad --limit pve-X --check --diff`、続けて`--check --diff`を外して適用する
 4. 1 台目だけ、次を確かめる
    - `/var/lib/dkms/thunderbolt-net-pad/1.0.0/build/make.log`にコンパイルの警告がない
@@ -187,7 +188,7 @@ for n in [199,200,201,202,4283,4284,4285,4286,8367,8368,8369,8370]:
 
 1. すぐ止める（リンクは切れない）：`echo N > /sys/module/thunderbolt_net/parameters/pad_crc_hole`
 2. 起動時の既定も無効にする：`tbnet_pad_enabled: false`でロールを流す
-3. 外す：`tbnet_pad_state: absent`（または`host_vars`の行を消す）でロールを流し、`pvectl reboot node pve-X`。起動後の`/sys/module/thunderbolt_net/srcversion`が in-tree の値になる（`7.0.14-32-pve`なら`06770F7AEDC4194D31DF348`）
+3. 外す：`host_vars/pve-X.yml`を`tbnet_pad_state: absent`にして（または行を消して）ロールを流し、`pvectl reboot node pve-X`。起動後の`/sys/module/thunderbolt_net/srcversion`が in-tree の値になる（`7.0.14-32-pve`なら`06770F7AEDC4194D31DF348`）
 4. メッシュが上がらないときは、GRUB で古いカーネルを選ぶか、LAN から入って 3 を行う。受信側は変えていないので、適用済みと未適用が混ざっても通信できる
 
 ## `--check --diff`の結果

@@ -1,5 +1,5 @@
 # present で導入、absent で（入っていれば）アンインストール。既定が absent なので、一度も入れていないノードでは何も変えない。
-# 1 台ずつ host_vars/pve-X.yml で present にする（手順は docs/phase5.md の「thunderbolt-net のパディング」）
+# pve-1〜3 は host_vars で present。導入は --limit で 1 台ずつ（手順は docs/phase5.md の「thunderbolt-net のパディング」）
 tbnet_pad_state: absent
 # DKMS の PACKAGE_VERSION。同梱ソースかパッチを入れ替えたら上げる
 tbnet_pad_version: "1.0.0"
