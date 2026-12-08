@@ -35,9 +35,10 @@
 # daemon-reload のとき、新しい枠が前回の実行より後ですでに過ぎていると、その場で fstrim が走る
 # （systemd は次の時刻を前回の実行時刻から数える）。pve.yml は serial: 1 だが fstrim.service の終了は待たないので、
 # 次のノードに進む前にここで待ち、適用そのもので 2 台の fstrim が重ならないようにする。
-# fstrim.service は Type=oneshot なので、実行中の ActiveState は activating
+# fstrim.service は Type=oneshot なので、実行中の ActiveState は activating。
+# systemd_service モジュールは状態を変える指定が要り、読むだけには使えないので command にする
 - name: Wait for a running fstrim.service to finish
-  ansible.builtin.command: systemctl show -p ActiveState --value fstrim.service
+  ansible.builtin.command: systemctl show -p ActiveState --value fstrim.service  # noqa: command-instead-of-module
   register: pve_fstrim_service_state
   until: pve_fstrim_service_state.stdout != 'activating'
   retries: 180
