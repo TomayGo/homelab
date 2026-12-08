@@ -15,7 +15,7 @@
 
 | 順序 | 作業 | 使うもの |
 |---|---|---|
-| 1 | PVE 9をインストールし、LANのIP（.79/.80/.81）とホスト名を設定する。Ansibleでネットワーク、FRR、sysctl、USB4メッシュ、exporter、`pve_gdrive_backup`を適用する | `ansible/`（`playbooks/pve.yml`。1台ずつ） |
+| 1 | PVE 9をインストールし、LANのIP（.79/.80/.81）とホスト名を設定する。Ansibleでネットワーク、FRR、sysctl、USB4メッシュ、exporter、`pve_gdrive_backup`、`pve_fstrim`を適用する | `ansible/`（`playbooks/pve.yml`。1台ずつ） |
 | 2 | `pvecm create` / `pvecm add`でクラスタを組み、Cephを作り直す。プール`ceph-pool`、`k8s-rbd` | `docs/manual-ops.md` |
 | 3 | PVEストレージ`local-stage`（`/var/lib/vz-stage`）を追加し、`rclone copy gdrive_crypt:...`でGoogle Driveからvzdumpアーカイブを落として一点物のゲスト（103 ap、106 mc、101 dtv、500 discordbots）を戻す。HAは`ansible/playbooks/ha.yml` | `docs/manual-ops.md`、`ansible/guest-configs/` |
 | 4 | Talos VMを作り直す（`prevent_destroy`は、VMが存在しない状態からの作成を妨げない） | `tofu/proxmox/` |

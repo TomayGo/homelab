@@ -8,3 +8,5 @@ vmbr9_address: 10.10.3.1/28
 manual_ifaces:
   - nic2
   - wlp4s0
+# fstrim.timer の実行枠（roles/pve_fstrim）。3 台で曜日を分ける（pve-1 火、pve-2 水、pve-3 木）
+pve_fstrim_on_calendar: "Thu *-*-* 14:00:00 Asia/Tokyo"
