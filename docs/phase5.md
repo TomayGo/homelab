@@ -12,7 +12,7 @@
 
 | role | 管理する内容 | handler |
 |---|---|---|
-| pve_network | `/etc/network/interfaces`（テンプレート。ホストごとの値は`host_vars`） | `ifreload -a` |
+| pve_network | `/etc/network/interfaces`（テンプレート。ホストごとの値は`host_vars`）、稼働中の`bond0`の primary（`ifupdown2`が稼働中の bond の`bond-primary`を無視するので、`post-up`とタスクで`nic0`にする） | `ifreload -a` |
 | frr | `frr.conf`（hostname、router-idをテンプレート化）、`daemons` | reload / restart |
 | sysctl | `/etc/sysctl.d/90-usb4-ecmp.conf` | `sysctl --system` |
 | thunderbolt_net | udevルール（85、99）、modules-load、`thunderbolt-ecmp.service`と`-setup.sh`、`thunderbolt-net-recover.sh` | udev reload、daemon-reload |
