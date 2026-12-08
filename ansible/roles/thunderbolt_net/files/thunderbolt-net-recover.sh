@@ -26,6 +26,8 @@ fi
 exec 200>"/var/lock/thunderbolt-net-recover-${IFACE}.lock"
 flock -n 200 || exit 0
 
+logger -t thunderbolt-net "Recovering interface $IFACE"
+
 # Second guard for runs without the ordering above (by hand): wait while
 # networking.service is starting or still has a job queued. Bounded.
 for ((i = 0; i < 60; i++)); do
