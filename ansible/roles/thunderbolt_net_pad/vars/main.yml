@@ -1,0 +1,4 @@
+tbnet_pad_src_dir: "/usr/src/thunderbolt-net-pad-{{ tbnet_pad_version }}"
+tbnet_pad_dkms_dir: /var/lib/dkms/thunderbolt-net-pad
+# DKMS に登録したときのソースのチェックサム。違えば作り直す
+tbnet_pad_stamp: "{{ tbnet_pad_dkms_dir }}/{{ tbnet_pad_version }}/ansible-source.sha256"

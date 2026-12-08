@@ -1,0 +1,4 @@
+# dkms と initramfs の更新は handler にしない（tasks で順番どおりに実行する）
+- name: Reload systemd for tbnet-pad
+  ansible.builtin.systemd_service:
+    daemon_reload: true

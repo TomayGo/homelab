@@ -1,0 +1,384 @@
+# dkms と initramfs の操作は順番に意味があるので、handler にせず、ここで直列に実行する。
+# --check では、ビルドと initramfs に関するタスクを飛ばす
+
+# --- 前提 ---
+- name: allowed-srcversions are well formed
+  ansible.builtin.assert:
+    that:
+      - tbnet_pad_allowed_srcversions | length > 0
+      - tbnet_pad_allowed_srcversions | reject('match', '^[0-9A-F]{20,}$') | list | length == 0
+    quiet: true
+
+- name: SecureBoot state
+  ansible.builtin.command: mokutil --sb-state
+  register: tbnet_pad_sb
+  check_mode: false
+  changed_when: false
+  failed_when: false
+
+- name: Module signature enforcement and lockdown state
+  ansible.builtin.slurp:
+    src: "{{ item }}"
+  loop:
+    - /sys/module/module/parameters/sig_enforce
+    - /sys/kernel/security/lockdown
+  register: tbnet_pad_sig
+
+# 署名のない updates/dkms の版が読み込めないと、tb0 / tb1 のないまま起動する
+- name: Unsigned modules can be loaded
+  ansible.builtin.assert:
+    that:
+      - "'SecureBoot disabled' in (tbnet_pad_sb.stdout | default(''))"
+      - tbnet_pad_sig.results[0].content | b64decode | trim == 'N'
+      - "'[none]' in (tbnet_pad_sig.results[1].content | b64decode)"
+    fail_msg: "SecureBoot が disabled、sig_enforce が N、lockdown が none のすべてを満たさないので、導入しない"
+    quiet: true
+
+# --- パッケージとカーネル ---
+- name: dkms and the kernel headers meta package
+  ansible.builtin.apt:
+    name: [dkms, proxmox-default-headers]
+    state: present
+    install_recommends: false
+    update_cache: true
+    cache_valid_time: 3600
+
+- name: Running kernel
+  ansible.builtin.command: uname -r
+  register: tbnet_pad_uname
+  check_mode: false
+  changed_when: false
+
+- name: Installed kernels
+  ansible.builtin.shell: |
+    set -euo pipefail
+    for img in /boot/vmlinuz-*-pve; do
+      if [ -e "$img" ]; then echo "${img#/boot/vmlinuz-}"; fi
+    done | sort -V
+  args:
+    executable: /bin/bash
+  register: tbnet_pad_boot_kernels
+  check_mode: false
+  changed_when: false
+
+# proxmox-default-headers が引くのはリポジトリで最新の版で、いま入っているカーネルの版とは限らない
+- name: Headers for the running kernel and the newest installed kernel
+  ansible.builtin.apt:
+    name: >-
+      {{ [tbnet_pad_uname.stdout, tbnet_pad_boot_kernels.stdout_lines | last]
+         | unique | map('regex_replace', '^', 'proxmox-headers-') | list }}
+    state: present
+    install_recommends: false
+
+# ヘッダだけあってカーネル本体がない版は対象にしない
+- name: Installed kernels that have headers
+  ansible.builtin.shell: |
+    set -euo pipefail
+    for img in /boot/vmlinuz-*-pve; do
+      k=${img#/boot/vmlinuz-}
+      if [ -e "$img" ] && [ -d "/lib/modules/$k/build/include" ]; then echo "$k"; fi
+    done | sort -V
+  args:
+    executable: /bin/bash
+  register: tbnet_pad_header_kernels
+  check_mode: false
+  changed_when: false
+
+# --- ソース ---
+- name: DKMS source directory
+  ansible.builtin.file:
+    path: "{{ tbnet_pad_src_dir }}/patches"
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+
+# tbnet-pad-gate.sh に実行権限がないと、dkms は警告だけでビルドを続ける
+- name: Driver source, patch, Makefile and gate script
+  ansible.builtin.copy:
+    src: "src/{{ item.name }}"
+    dest: "{{ tbnet_pad_src_dir }}/{{ item.name }}"
+    owner: root
+    group: root
+    mode: "{{ item.mode }}"
+  loop:
+    - { name: main.c, mode: "0644" }
+    - { name: trace.c, mode: "0644" }
+    - { name: trace.h, mode: "0644" }
+    - { name: Makefile, mode: "0644" }
+    - { name: patches/0001-pad-253-256.patch, mode: "0644" }
+    - { name: tbnet-pad-gate.sh, mode: "0755" }
+
+- name: dkms.conf and allowed-srcversions
+  ansible.builtin.template:
+    src: "{{ item }}.j2"
+    dest: "{{ tbnet_pad_src_dir }}/{{ item }}"
+    owner: root
+    group: root
+    mode: "0644"
+  loop:
+    - dkms.conf
+    - allowed-srcversions
+
+# --- ビルドと導入 ---
+- name: Build and install with DKMS
+  when: not ansible_check_mode
+  block:
+    - name: Target kernels
+      ansible.builtin.set_fact:
+        tbnet_pad_kernels: "{{ tbnet_pad_header_kernels.stdout_lines }}"
+        tbnet_pad_latest_kver: "{{ tbnet_pad_header_kernels.stdout_lines | last }}"
+
+    - name: The running kernel and the newest installed kernel have headers
+      ansible.builtin.assert:
+        that:
+          - tbnet_pad_uname.stdout in tbnet_pad_kernels
+          - tbnet_pad_latest_kver == (tbnet_pad_boot_kernels.stdout_lines | last)
+        fail_msg: "ヘッダのないカーネルがある（導入済み: {{ tbnet_pad_boot_kernels.stdout_lines | join(', ') }}、ヘッダあり: {{ tbnet_pad_kernels | join(', ') }}）"
+        quiet: true
+
+    - name: Registered DKMS versions
+      ansible.builtin.find:
+        paths: "{{ tbnet_pad_dkms_dir }}"
+        file_type: directory
+        excludes: original_module
+      register: tbnet_pad_registered
+
+    - name: Remove other DKMS versions
+      ansible.builtin.command: dkms remove thunderbolt-net-pad/{{ item }} --all
+      loop: "{{ tbnet_pad_registered.files | map(attribute='path') | map('basename') | reject('equalto', tbnet_pad_version) | list }}"
+      changed_when: true
+
+    - name: Source directories
+      ansible.builtin.find:
+        paths: /usr/src
+        patterns: "thunderbolt-net-pad-*"
+        file_type: directory
+      register: tbnet_pad_src_dirs
+
+    - name: Remove other source directories
+      ansible.builtin.file:
+        path: "{{ item }}"
+        state: absent
+      loop: "{{ tbnet_pad_src_dirs.files | map(attribute='path') | reject('equalto', tbnet_pad_src_dir) | list }}"
+
+    - name: Checksum of the DKMS source
+      ansible.builtin.shell: |
+        set -euo pipefail
+        find . -type f -print0 | sort -z | xargs -0 sha256sum | sha256sum | cut -d' ' -f1
+      args:
+        chdir: "{{ tbnet_pad_src_dir }}"
+        executable: /bin/bash
+      register: tbnet_pad_src_sum
+      changed_when: false
+
+    - name: Checksum of the registered source
+      ansible.builtin.slurp:
+        src: "{{ tbnet_pad_stamp }}"
+      register: tbnet_pad_built_sum
+      failed_when: false
+
+    # 前の実行が途中で失敗しても取りこぼさないように、ファイルの changed ではなくチェックサムで判定する
+    - name: Remove the build made from a different source
+      ansible.builtin.command: dkms remove thunderbolt-net-pad/{{ tbnet_pad_version }} --all
+      when:
+        - tbnet_pad_version in (tbnet_pad_registered.files | map(attribute='path') | map('basename') | list)
+        - (tbnet_pad_built_sum.content | default('') | b64decode | trim) != tbnet_pad_src_sum.stdout
+      changed_when: true
+
+    - name: Register the source with DKMS
+      ansible.builtin.command:
+        cmd: dkms add -m thunderbolt-net-pad -v {{ tbnet_pad_version }}
+        creates: "{{ tbnet_pad_dkms_dir }}/{{ tbnet_pad_version }}/source"
+
+    - name: Record the checksum of the registered source
+      ansible.builtin.copy:
+        content: "{{ tbnet_pad_src_sum.stdout }}\n"
+        dest: "{{ tbnet_pad_stamp }}"
+        owner: root
+        group: root
+        mode: "0644"
+
+    - name: DKMS status before install
+      ansible.builtin.command: dkms status -m thunderbolt-net-pad -v {{ tbnet_pad_version }}
+      register: tbnet_pad_status
+      changed_when: false
+
+    # 77 はゲートのスキップ。最新のカーネルがスキップされた場合は、下の assert で止める
+    - name: Build and install for each kernel
+      block:
+        - name: dkms install
+          ansible.builtin.command: dkms install -m thunderbolt-net-pad -v {{ tbnet_pad_version }} -k {{ item }}
+          # difference は順序を保たないので、reject で古い順のまま残す
+          loop: >-
+            {{ tbnet_pad_kernels | reject('in', tbnet_pad_status.stdout
+               | regex_findall('(?m)^thunderbolt-net-pad/[^,]+, ([^,]+), [^:]+: installed')) | list }}
+          register: tbnet_pad_install
+          changed_when: tbnet_pad_install.rc == 0
+          failed_when: tbnet_pad_install.rc not in [0, 77]
+      # ビルドできないまま AUTOINSTALL の登録を残すと、以後のカーネル更新（apt）が失敗するので外す
+      rescue:
+        - name: Keep the build log
+          ansible.builtin.copy:
+            src: "{{ tbnet_pad_dkms_dir }}/{{ tbnet_pad_version }}/build/make.log"
+            dest: /var/tmp/tbnet-pad-make.log
+            remote_src: true
+            mode: "0644"
+          failed_when: false
+
+        - name: Unregister the module that failed to build
+          ansible.builtin.command: dkms remove thunderbolt-net-pad/{{ tbnet_pad_version }} --all
+          changed_when: true
+
+        - name: Fail after a build error
+          ansible.builtin.fail:
+            msg: "DKMS のビルドか導入に失敗したので、登録を外した。ログは {{ inventory_hostname }} の /var/tmp/tbnet-pad-make.log"
+
+    - name: DKMS status after install
+      ansible.builtin.command: dkms status -m thunderbolt-net-pad -v {{ tbnet_pad_version }}
+      register: tbnet_pad_status_after
+      changed_when: false
+
+# --- 設定 ---
+- name: /etc/modprobe.d/thunderbolt-net-pad.conf
+  ansible.builtin.copy:
+    content: "options thunderbolt_net pad_crc_hole={{ 'Y' if tbnet_pad_enabled | bool else 'N' }}\n"
+    dest: /etc/modprobe.d/thunderbolt-net-pad.conf
+    owner: root
+    group: root
+    mode: "0644"
+
+- name: /etc/initramfs-tools/hooks/tbnet-pad
+  ansible.builtin.copy:
+    src: tbnet-pad-initramfs-hook.sh
+    dest: /etc/initramfs-tools/hooks/tbnet-pad
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: /usr/local/bin/tbnet-pad-apt-hook.sh
+  ansible.builtin.copy:
+    src: tbnet-pad-apt-hook.sh
+    dest: /usr/local/bin/tbnet-pad-apt-hook.sh
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: /etc/apt/apt.conf.d/90tbnet-pad
+  ansible.builtin.copy:
+    src: 90tbnet-pad
+    dest: /etc/apt/apt.conf.d/90tbnet-pad
+    owner: root
+    group: root
+    mode: "0644"
+
+# --- initramfs と確認 ---
+- name: Refresh initramfs and verify the newest kernel
+  when: not ansible_check_mode
+  block:
+    # DKMS 版が入っていない、DKMS 版か modprobe.d のほうが新しい、外した版が残っている、のどれか
+    - name: Kernels whose initramfs is out of date
+      ansible.builtin.shell: |
+        set -euo pipefail
+        for img in /boot/vmlinuz-*-pve; do
+          k=${img#/boot/vmlinuz-}
+          initrd=/boot/initrd.img-$k
+          [ -e "$initrd" ] || continue
+          files=$(lsinitramfs "$initrd")
+          in_initrd=0
+          if grep -qE '(^|/)updates/dkms/thunderbolt_net\.ko' <<<"$files"; then in_initrd=1; fi
+          ko=$(find "/lib/modules/$k/updates/dkms" -name 'thunderbolt_net.ko*' 2>/dev/null | head -n1) || true
+          if [ -n "$ko" ]; then
+            if [ "$in_initrd" = 0 ] || [ "$ko" -nt "$initrd" ] || [ /etc/modprobe.d/thunderbolt-net-pad.conf -nt "$initrd" ]; then
+              echo "$k"
+            fi
+          elif [ "$in_initrd" = 1 ]; then
+            echo "$k"
+          fi
+        done
+      args:
+        executable: /bin/bash
+      register: tbnet_pad_stale_initramfs
+      changed_when: false
+
+    - name: Update initramfs
+      ansible.builtin.command: update-initramfs -u -k {{ item }}
+      loop: "{{ tbnet_pad_stale_initramfs.stdout_lines }}"
+      changed_when: true
+
+    - name: The newest installed kernel has the padding build
+      ansible.builtin.assert:
+        that: >-
+          tbnet_pad_latest_kver in (tbnet_pad_status_after.stdout
+          | regex_findall('(?m)^thunderbolt-net-pad/[^,]+, ([^,]+), [^:]+: installed'))
+        fail_msg: >-
+          {{ tbnet_pad_latest_kver }} の in-tree thunderbolt_net は検証していないソースなので、DKMS がスキップした。
+          ソースの差し替えが必要（roles/thunderbolt_net_pad/README.md の「ソースの差し替え」）
+        quiet: true
+
+    - name: Module resolved for the newest kernel
+      ansible.builtin.command: modinfo -k {{ tbnet_pad_latest_kver }} -n thunderbolt_net
+      register: tbnet_pad_modpath
+      changed_when: false
+
+    - name: Parameters of that module
+      ansible.builtin.command: modinfo -k {{ tbnet_pad_latest_kver }} -F parm thunderbolt_net
+      register: tbnet_pad_modparm
+      changed_when: false
+
+    - name: Contents of that initramfs
+      ansible.builtin.command: lsinitramfs /boot/initrd.img-{{ tbnet_pad_latest_kver }}
+      register: tbnet_pad_initrd
+      changed_when: false
+
+    - name: The next boot loads the padding build
+      ansible.builtin.assert:
+        that:
+          - tbnet_pad_modpath.stdout is match('^(/usr)?/lib/modules/' ~ (tbnet_pad_latest_kver | regex_escape) ~ '/updates/dkms/thunderbolt_net[.]ko')
+          - tbnet_pad_modparm.stdout is search('^pad_crc_hole:', multiline=true)
+          - tbnet_pad_initrd.stdout is search('(^|/)updates/dkms/thunderbolt_net[.]ko', multiline=true)
+        quiet: true
+
+# --- 指標 ---
+- name: /usr/local/bin/tbnet-pad-metrics.sh
+  ansible.builtin.copy:
+    src: tbnet-pad-metrics.sh
+    dest: /usr/local/bin/tbnet-pad-metrics.sh
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: /etc/systemd/system/tbnet-pad-metrics.{service,timer}
+  ansible.builtin.import_role:
+    name: systemd_unit
+    tasks_from: install
+  vars:
+    systemd_unit_files:
+      - tbnet-pad-metrics.service
+      - tbnet-pad-metrics.timer
+    systemd_unit_notify: Reload systemd for tbnet-pad
+
+# このファイルは when 付きで import されるので、meta: flush_handlers は使わない
+- name: Reload systemd before enabling the timer
+  ansible.builtin.systemd_service:
+    daemon_reload: true
+
+- name: tbnet-pad-metrics.timer is enabled and running
+  ansible.builtin.import_role:
+    name: systemd_unit
+    tasks_from: enable
+  vars:
+    systemd_unit_name: tbnet-pad-metrics.timer
+    systemd_unit_state: started
+
+- name: Whether the padding build is loaded
+  ansible.builtin.stat:
+    path: /sys/module/thunderbolt_net/parameters/pad_crc_hole
+  register: tbnet_pad_param
+
+- name: How to activate
+  ansible.builtin.debug:
+    msg: >-
+      {{ 'パッチ版が稼働中。作り直した分は、次の再起動で反映される' if tbnet_pad_param.stat.exists
+         else '稼働中のカーネルは in-tree のドライバのまま' }}。
+      有効にするには pvectl reboot node {{ inventory_hostname }}（ロールは再起動もモジュールの再読み込みもしない）

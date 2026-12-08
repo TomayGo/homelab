@@ -1,0 +1,131 @@
+# 一度も入れていないノードでは、読むだけで何も変えない。
+# initramfs フックは最後に消す（途中で失敗しても、もう一度流せば残りを片付けられるように）
+
+- name: Traces of the padding module
+  ansible.builtin.stat:
+    path: "{{ item }}"
+  loop:
+    - "{{ tbnet_pad_dkms_dir }}"
+    - /etc/modprobe.d/thunderbolt-net-pad.conf
+    - /etc/apt/apt.conf.d/90tbnet-pad
+    - /etc/initramfs-tools/hooks/tbnet-pad
+    - /usr/local/bin/tbnet-pad-apt-hook.sh
+    - /usr/local/bin/tbnet-pad-metrics.sh
+    - /etc/systemd/system/tbnet-pad-metrics.service
+    - /etc/systemd/system/tbnet-pad-metrics.timer
+    - /var/lib/node_exporter/textfile_collector/tbnet_pad.prom
+  register: tbnet_pad_traces
+
+- name: Source directories left on this host
+  ansible.builtin.find:
+    paths: /usr/src
+    patterns: "thunderbolt-net-pad-*"
+    file_type: directory
+  register: tbnet_pad_leftover_src
+
+- name: Uninstall
+  when: >-
+    (tbnet_pad_traces.results | selectattr('stat.exists') | list | length) > 0
+    or tbnet_pad_leftover_src.matched > 0
+  block:
+    # 指標を消す前に timer を止める（止めないと書き直される）
+    - name: Stop and disable the metrics timer
+      ansible.builtin.systemd_service:
+        name: tbnet-pad-metrics.timer
+        enabled: false
+        state: stopped
+      when: tbnet_pad_traces.results | selectattr('item', 'equalto', '/etc/systemd/system/tbnet-pad-metrics.timer') | map(attribute='stat.exists') | first
+
+    - name: Stop a running metrics service
+      ansible.builtin.systemd_service:
+        name: tbnet-pad-metrics.service
+        state: stopped
+      when: tbnet_pad_traces.results | selectattr('item', 'equalto', '/etc/systemd/system/tbnet-pad-metrics.service') | map(attribute='stat.exists') | first
+
+    - name: Remove metrics, apt hook, modprobe options, scripts and units
+      ansible.builtin.file:
+        path: "{{ item }}"
+        state: absent
+      loop:
+        - /var/lib/node_exporter/textfile_collector/tbnet_pad.prom
+        - /etc/apt/apt.conf.d/90tbnet-pad
+        - /usr/local/bin/tbnet-pad-apt-hook.sh
+        - /etc/modprobe.d/thunderbolt-net-pad.conf
+        - /usr/local/bin/tbnet-pad-metrics.sh
+        - /etc/systemd/system/tbnet-pad-metrics.service
+        - /etc/systemd/system/tbnet-pad-metrics.timer
+
+    - name: Reload systemd
+      ansible.builtin.systemd_service:
+        daemon_reload: true
+
+    - name: Registered DKMS versions
+      ansible.builtin.find:
+        paths: "{{ tbnet_pad_dkms_dir }}"
+        file_type: directory
+        excludes: original_module
+      register: tbnet_pad_registered
+
+    # dkms は、退避していた in-tree の thunderbolt_net.ko を元の場所に戻す
+    - name: Remove from DKMS
+      ansible.builtin.command: dkms remove thunderbolt-net-pad/{{ item }} --all
+      loop: "{{ tbnet_pad_registered.files | map(attribute='path') | map('basename') | list }}"
+      changed_when: true
+
+    - name: Archived in-tree modules that dkms did not put back
+      ansible.builtin.find:
+        paths: "{{ tbnet_pad_dkms_dir }}"
+        patterns: "thunderbolt_net.ko*"
+        excludes: "*.origin"
+        recurse: true
+      register: tbnet_pad_archived
+
+    # 残ったまま下で消すと、in-tree の thunderbolt_net が失われる
+    - name: The in-tree modules are back in place
+      ansible.builtin.assert:
+        that: ansible_check_mode or tbnet_pad_archived.matched == 0
+        fail_msg: >-
+          退避した thunderbolt_net.ko が残っている: {{ tbnet_pad_archived.files | map(attribute='path') | join(', ') }}。
+          同じ場所の .origin に書かれたパスへ戻してから、もう一度流す
+        quiet: true
+
+    - name: Remove source and DKMS directories
+      ansible.builtin.file:
+        path: "{{ item }}"
+        state: absent
+      loop: "{{ (tbnet_pad_leftover_src.files | map(attribute='path') | list) + [tbnet_pad_dkms_dir] }}"
+
+    - name: Kernels whose initramfs still has the padding module or its options
+      ansible.builtin.shell: |
+        set -euo pipefail
+        for img in /boot/vmlinuz-*-pve; do
+          k=${img#/boot/vmlinuz-}
+          [ -e "/boot/initrd.img-$k" ] || continue
+          files=$(lsinitramfs "/boot/initrd.img-$k")
+          if grep -qE '(^|/)(updates/dkms/thunderbolt_net\.ko|modprobe\.d/thunderbolt-net-pad\.conf)' <<<"$files"; then
+            echo "$k"
+          fi
+        done
+      args:
+        executable: /bin/bash
+      register: tbnet_pad_affected
+      changed_when: false
+
+    - name: Update module dependencies
+      ansible.builtin.command: depmod -a {{ item }}
+      loop: "{{ tbnet_pad_affected.stdout_lines | default([]) }}"
+      changed_when: true
+
+    - name: Update initramfs
+      ansible.builtin.command: update-initramfs -u -k {{ item }}
+      loop: "{{ tbnet_pad_affected.stdout_lines | default([]) }}"
+      changed_when: true
+
+    - name: Remove the initramfs hook
+      ansible.builtin.file:
+        path: /etc/initramfs-tools/hooks/tbnet-pad
+        state: absent
+
+    - name: How to finish
+      ansible.builtin.debug:
+        msg: "外した。稼働中のモジュールは次の再起動まで残る（pvectl reboot node {{ inventory_hostname }}）"

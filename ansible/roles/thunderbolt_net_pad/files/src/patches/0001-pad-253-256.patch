@@ -1,0 +1,81 @@
+net: thunderbolt: pad 253..256 byte Tx frames to 260 bytes
+
+Applied by DKMS (PATCH[0]) to the unmodified Proxmox-7.0-20261116 main.c.
+License: GPL-2.0, same as the driver.
+
+--- a/main.c
++++ b/main.c
+@@ -18,6 +18,7 @@
+ #include <linux/etherdevice.h>
+ #include <linux/rtnetlink.h>
+ #include <linux/sizes.h>
++#include <linux/sysfs.h>
+ #include <linux/thunderbolt.h>
+ #include <linux/uuid.h>
+ #include <linux/workqueue.h>
+@@ -218,6 +219,35 @@
+ module_param_named(e2e, tbnet_e2e, bool, 0444);
+ MODULE_PARM_DESC(e2e, "USB4NET full end-to-end flow control (default: true)");
+ 
++/*
++ * Some USB4 host routers (seen on AMD Pink Sardine) drop, with
++ * RING_DESC_CRC_ERROR on the receiving side, Tx frames whose length
++ * (header + data) is 253..256 bytes. Pad those frames to 260 bytes. Only
++ * the DMA length (ring_frame.size) grows: hdr->frame_size, skb->len and the
++ * checksum keep the original length, and the receiver trims the frame
++ * with hdr->frame_size (tbnet_poll()), so unpatched peers accept it.
++ */
++#define TBNET_CRC_HOLE_MIN	253
++#define TBNET_CRC_HOLE_MAX	256
++#define TBNET_CRC_HOLE_PAD_TO	260
++
++static bool tbnet_pad_crc_hole = true;
++module_param_named(pad_crc_hole, tbnet_pad_crc_hole, bool, 0644);
++MODULE_PARM_DESC(pad_crc_hole, "Pad 253..256 byte Tx frames to 260 bytes (default: true)");
++
++static atomic_long_t tbnet_pad_count = ATOMIC_LONG_INIT(0);
++
++static int tbnet_pad_count_get(char *buffer, const struct kernel_param *kp)
++{
++	return sysfs_emit(buffer, "%ld\n", atomic_long_read(&tbnet_pad_count));
++}
++
++static const struct kernel_param_ops tbnet_pad_count_ops = {
++	.get = tbnet_pad_count_get,
++};
++module_param_cb(pad_count, &tbnet_pad_count_ops, NULL, 0444);
++MODULE_PARM_DESC(pad_count, "Number of Tx frames padded by pad_crc_hole");
++
+ static void tbnet_fill_header(struct thunderbolt_ip_header *hdr, u64 route,
+ 	u8 sequence, const uuid_t *initiator_uuid, const uuid_t *target_uuid,
+ 	enum thunderbolt_ip_type type, size_t size, u32 command_id)
+@@ -332,6 +362,21 @@
+ 	return tf->frame.size ? : TBNET_FRAME_SIZE;
+ }
+ 
++/* Called with the final frame.size, before any data is copied or synced */
++static void tbnet_pad_crc_hole_frame(struct tbnet_frame *tf)
++{
++	unsigned int size = tf->frame.size;
++
++	if (!READ_ONCE(tbnet_pad_crc_hole) ||
++	    size < TBNET_CRC_HOLE_MIN || size > TBNET_CRC_HOLE_MAX)
++		return;
++
++	/* The Tx page is TBNET_FRAME_SIZE bytes and DMA mapped as a whole */
++	memset(page_address(tf->page) + size, 0, TBNET_CRC_HOLE_PAD_TO - size);
++	tf->frame.size = TBNET_CRC_HOLE_PAD_TO;
++	atomic_long_inc(&tbnet_pad_count);
++}
++
+ static void tbnet_free_buffers(struct tbnet_ring *ring)
+ {
+ 	unsigned int i;
+@@ -1214,6 +1259,7 @@
+ 	hdr->frame_id = cpu_to_le16(frame_id);
+ 
+ 	frames[frame_index]->frame.size = data_len + sizeof(*hdr);
++	tbnet_pad_crc_hole_frame(frames[frame_index]);
+ 
+ 	/* In case the remaining data_len is smaller than a frame */
+ 	while (len < data_len) {

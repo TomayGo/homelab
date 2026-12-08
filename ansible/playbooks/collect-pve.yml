@@ -23,6 +23,14 @@
       - /usr/local/bin/tb-storm-watchdog.sh
       - /etc/systemd/system/tb-storm-watchdog.service
       - /etc/systemd/system/tb-storm-watchdog.timer
+      # thunderbolt_net_pad（/usr/src の下は版がパスに入るので、下の tasks で探す）
+      - /etc/modprobe.d/thunderbolt-net-pad.conf
+      - /etc/initramfs-tools/hooks/tbnet-pad
+      - /etc/apt/apt.conf.d/90tbnet-pad
+      - /usr/local/bin/tbnet-pad-apt-hook.sh
+      - /usr/local/bin/tbnet-pad-metrics.sh
+      - /etc/systemd/system/tbnet-pad-metrics.service
+      - /etc/systemd/system/tbnet-pad-metrics.timer
       # thunderbolt_irq
       - /usr/local/bin/thunderbolt-irq-affinity.sh
       - /etc/systemd/system/thunderbolt-irq-affinity.service
@@ -52,9 +60,18 @@
       # pve_fstrim
       - /etc/systemd/system/fstrim.timer.d/override.conf
   tasks:
+    - name: thunderbolt_net_pad DKMS source directories
+      ansible.builtin.find:
+        paths: /usr/src
+        patterns: "thunderbolt-net-pad-*"
+        file_type: directory
+      register: collect_tbnet_pad_src
+
     - name: Fetch files
       ansible.builtin.fetch:
         src: "{{ item }}"
         dest: "{{ playbook_dir }}/../collected/"
         fail_on_missing: false
-      loop: "{{ collect_files }}"
+      loop: >-
+        {{ collect_files + (collect_tbnet_pad_src.files | map(attribute='path')
+           | product(['dkms.conf', 'allowed-srcversions', 'tbnet-pad-gate.sh']) | map('join', '/') | list) }}
