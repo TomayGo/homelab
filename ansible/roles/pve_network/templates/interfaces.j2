@@ -13,7 +13,8 @@ auto bond0
 iface bond0 inet manual
 	bond-slaves nic0 nic1
 	bond-miimon 100
-	bond-mode balance-alb
+	bond-mode active-backup
+	bond-primary nic0
 	mtu 9000
 
 auto vmbr0
