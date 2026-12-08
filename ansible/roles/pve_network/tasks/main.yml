@@ -6,3 +6,27 @@
     group: root
     mode: "0644"
   notify: Reload network
+
+# ifupdown2（3.3.0-1+pmx14）は、稼働中の bond で現在値が取れない属性を無視する。primary は未設定だとカーネルが
+# 値を返さないので、interfaces の bond-primary だけでは稼働中の bond に設定されない
+# （debug ログ: ignoring bond-primary nic0: capability probably not supported on this system）。
+# interfaces が変わらずハンドラーが動かないときも揃うように、実際の値を読んで、違っていれば設定する
+- name: Flush handlers before checking bond0
+  ansible.builtin.meta: flush_handlers
+
+- name: Read the running bond0 mode and primary
+  ansible.builtin.slurp:
+    src: "/sys/class/net/bond0/bonding/{{ item }}"
+  loop:
+    - mode
+    - primary
+  register: pve_network_bond0
+  check_mode: false
+
+# mode は "active-backup 1" の形。primary は未設定なら空
+- name: Set nic0 as the primary of bond0
+  ansible.builtin.command: ip link set dev bond0 type bond primary nic0
+  changed_when: true
+  when:
+    - (pve_network_bond0.results[0].content | b64decode).startswith('active-backup ')
+    - pve_network_bond0.results[1].content | b64decode | trim != 'nic0'

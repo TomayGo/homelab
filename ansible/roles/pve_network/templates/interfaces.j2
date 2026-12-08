@@ -16,6 +16,7 @@ iface bond0 inet manual
 	bond-mode active-backup
 	bond-primary nic0
 	mtu 9000
+	post-up ip link set dev bond0 type bond primary nic0
 
 auto vmbr0
 iface vmbr0 inet static
