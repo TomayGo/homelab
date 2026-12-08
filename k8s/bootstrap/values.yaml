@@ -51,13 +51,17 @@ controller:
     limits:
       memory: 1Gi
 
+# quay.io/argoproj/argocd のコンポーネントは 1 つの大きなバイナリ（実測で約 253MiB）を実行する。
+# limits.memory がこれより小さいと、同じイメージの Pod がいないノードではページキャッシュが上限に張り付き、
+# バイナリを読み直し続けてノードのディスクを飽和させる（etcd の fsync まで遅くなる）。limits は 384Mi 以上にする。
+# requests はコントロールプレーンの空きが少ないので増やさない
 server:
   resources:
     requests:
       cpu: 10m
       memory: 64Mi
     limits:
-      memory: 128Mi
+      memory: 384Mi
 
 redis:
   resources:
@@ -68,12 +72,14 @@ redis:
       memory: 128Mi
 
 applicationSet:
+  # ApplicationSet は 1 件もないので Pod を止める（この chart に applicationSet.enabled はない）。使うときは 1 に戻す
+  replicas: 0
   resources:
     requests:
       cpu: 10m
       memory: 32Mi
     limits:
-      memory: 96Mi
+      memory: 384Mi
 
 notifications:
   resources:
@@ -81,4 +87,4 @@ notifications:
       cpu: 10m
       memory: 48Mi
     limits:
-      memory: 192Mi
+      memory: 384Mi
