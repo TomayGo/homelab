@@ -1,0 +1,12 @@
+# present で導入、absent で（入っていれば）アンインストール。既定が absent なので、一度も入れていないノードでは何も変えない。
+# 1 台ずつ host_vars/pve-X.yml で present にする（手順は docs/phase5.md の「thunderbolt-net のパディング」）
+tbnet_pad_state: absent
+# DKMS の PACKAGE_VERSION。同梱ソースかパッチを入れ替えたら上げる
+tbnet_pad_version: "1.0.0"
+# 起動時の既定（/etc/modprobe.d）。実行中は /sys/module/thunderbolt_net/parameters/pad_crc_hole で切り替える
+tbnet_pad_enabled: true
+# 同梱ソース（files/src、出所は README.md）を検証したカーネルの、in-tree thunderbolt_net の srcversion。
+# 06770F7AEDC4194D31DF348 は 7.0.14-25-pve と 7.0.14-32-pve。
+# ソースを入れ直すときは、足さずに置き換える（古い値を残すと、古いカーネル向けにも新しいソースをビルドしてしまう）
+tbnet_pad_allowed_srcversions:
+  - "06770F7AEDC4194D31DF348"

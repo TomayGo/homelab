@@ -1,0 +1,10 @@
+# ansible の roles/thunderbolt_net_pad が配る
+PACKAGE_NAME="thunderbolt-net-pad"
+PACKAGE_VERSION="{{ tbnet_pad_version }}"
+BUILT_MODULE_NAME[0]="thunderbolt_net"
+DEST_MODULE_LOCATION[0]="/updates/dkms"
+PATCH[0]="0001-pad-253-256.patch"
+PRE_BUILD="tbnet-pad-gate.sh ${kernelver}"
+MAKE[0]="make -C ${kernel_source_dir} M=${dkms_tree}/${PACKAGE_NAME}/${PACKAGE_VERSION}/build modules"
+AUTOINSTALL="yes"
+BUILD_EXCLUSIVE_ARCH="x86_64"

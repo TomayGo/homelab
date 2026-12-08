@@ -16,6 +16,7 @@
 | frr | `frr.conf`（hostname、router-idをテンプレート化）、`daemons` | reload / restart |
 | sysctl | `/etc/sysctl.d/90-usb4-ecmp.conf` | `sysctl --system` |
 | thunderbolt_net | udevルール（85、99）、modules-load、`thunderbolt-ecmp.service`と`-setup.sh`、`thunderbolt-net-recover.sh` | udev reload、daemon-reload |
+| thunderbolt_net_pad | 253〜256B のフレームをパディングする DKMS モジュール、initramfs と apt のフック、指標の timer（既定は`absent`。下の「thunderbolt-net のパディング」） | -（再起動もモジュールの再読み込みもしない） |
 | thunderbolt_irq | `thunderbolt-irq-affinity.sh`（PCIのバス番号に依存しない。データ用の割り込みを最大60秒待ち、4つ固定できなければ失敗する）、unit | 再実行 |
 | cpufreq | `cpufreq-epp.sh`、unit（起動時に全 CPU を governor `powersave`、EPP `balance_performance` にする。値は`defaults`） | 再実行 |
 | node_exporter | バイナリ（v1.12.1。バージョンが違うときだけ入れ直す）、unit | 再起動 |
@@ -100,6 +101,94 @@ DKMS の out-of-tree ドライバを入れるとカーネル更新のたびに�
 1. `ansible-playbook playbooks/pve.yml --tags pve_fstrim --check --diff`で、変わるのが`override.conf`だけなのを確かめる
 2. `ansible-playbook playbooks/pve.yml --tags pve_fstrim --limit pve-1`で適用する。ロールは、走り始めたfstrimが終わるまで待つ
 3. そのノードで`systemctl list-timers fstrim.timer`の次回が表の枠になったことと、`systemctl is-active fstrim.service`が`inactive`なことを確かめてから、`pve-2`、`pve-3`に進む
+
+## thunderbolt-net のパディング（2026-12-08 追加）
+
+USB4 メッシュでは、`thunderbolt_net` のフレーム長（Ethernet + 12B）が 253〜256B のフレームが、受信側で CRC エラーとして捨てられる（3 リンクとも ping で再現）。`thunderbolt_net_pad`ロールは、送信側でこれを 260B に伸ばす DKMS モジュールを入れる。出所、パッチの中身、ソースの差し替えは`ansible/roles/thunderbolt_net_pad/README.md`。
+
+**状態：ロールを追加しただけで、どのノードにも入れていない。** パッチのコンパイルも、260B の実測も、まだしていない（実測で欠落がないのを確かめたのは 257B）。
+
+- 既定は`tbnet_pad_state: absent`。1 台ずつ`host_vars/pve-X.yml`で`present`にする
+- ロールは再起動もモジュールの再読み込みもしない。有効化は`pvectl reboot node pve-X`（`rmmod`は`tb0`と`tb1`が同時に落ち、NHI が wedge する危険もある）
+- 監視は`tbnet_pad_*`の指標と、アラート`TbnetPadNotActive`、`TbnetPadDisabled`
+
+### 適用前の測定（3 台とも未適用で行う）
+
+受信側の`/sys/class/net/tbX/statistics/rx_crc_errors`の増分で見る。リンクは L1 `pve-1 tb0` 10.0.4.1 ↔ `pve-2 tb0` .2、L2 `pve-1 tb1` .5 ↔ `pve-3 tb1` .6、L3 `pve-2 tb1` .9 ↔ `pve-3 tb0` .10。意図的に増やした CRC は時刻を記録する。
+
+- **`ping -I tbX -c 50 -i 0.05 -s N <相手>`の N = 203〜210（257〜264B）が、6 方向すべてでロス 0%、CRC の増分 0。満たさなければ適用せず、260B を見直す**
+- N = 199〜202（253〜256B）、4283〜4286、8367〜8370（分割の末尾が 253〜256B）では落ちる
+
+### 1 台ずつの適用（`pve-2` → `pve-1` → `pve-3`）
+
+1. そのノードで`dpkg --audit`が空なことを確かめる（保留中のパッケージが`apt`に巻き込まれる）
+2. `host_vars/pve-X.yml`に`tbnet_pad_state: present`を足して PR にする
+3. `ansible-playbook playbooks/pve.yml --tags thunderbolt_net_pad --limit pve-X --check --diff`、続けて`--check --diff`を外して適用する
+4. 1 台目だけ、次を確かめる
+   - `/var/lib/dkms/thunderbolt-net-pad/1.0.0/build/make.log`にコンパイルの警告がない
+   - 未検証のカーネルが、カーネル更新と同じ経路でスキップになる（終了コードが 0 で、`installed`にならない）。確かめたら、すぐにロールを流し直す
+
+     ```sh
+     dkms unbuild -m thunderbolt-net-pad -v 1.0.0 -k "$(uname -r)"
+     echo DUMMY > /usr/src/thunderbolt-net-pad-1.0.0/allowed-srcversions
+     /etc/kernel/postinst.d/dkms "$(uname -r)"; echo $?
+     dkms status -m thunderbolt-net-pad
+     ```
+
+5. `pvectl reboot node pve-X`
+6. 起動後：`/sys/module/thunderbolt_net/parameters/pad_crc_hole`が`Y`、OSPF の隣接が 2 つとも Full、`ceph -s`が HEALTH_OK で全 PG が`active+clean`、corosync が 3/3、k8s のノードが Ready。揃ってから次のノードへ進む
+
+### A/B 検証（1 台目だけ適用した状態で）
+
+相手は未適用なので、ping の往復のロス率では判定しない。受信側の CRC の増分、送信側の`/sys/module/thunderbolt_net/parameters/pad_count`、下の UDP の受信数で見る（`nstat`の`IcmpInEchos`はノード全体の合計で、他の ping が混じる）。以下は 1 台目が`pve-2`の例。
+
+| 試験 | 期待 |
+|---|---|
+| A. `pve-2` → `pve-1`（L1）の ping、`-s 199..202`を各 50 発 | `pve-1 tb0`の CRC の増分 0、`pad_count`は 200 以上増える。`pve-2 tb0`の CRC は増える（未適用側からの応答） |
+| B. `pve-2` → `pve-3`（L3、`-I tb1`、10.0.4.10）で A と同じ | `pve-3 tb0`の CRC の増分 0 |
+| C. 逆向き`pve-1` → `pve-2` | `pve-2 tb0`の CRC は増え、`pve-1 tb0`は増えない |
+| D. A を`-s 4283..4286`、`8367..8370`で | `pve-1 tb0`の CRC の増分 0 |
+| E. 下の UDP（チェックサムのオフロードの経路。ping は通らない） | 全部の長さが 50 / 50、`pve-1`の`UdpInCsumErrors`の増分 0 |
+| F. `pve-2`で`pad_crc_hole`を`N`にして A、`Y`に戻して A | `N`では`pve-1 tb0`の CRC が増え、`Y`で 0 に戻る。**最後は必ず`Y`** |
+
+```sh
+# 受信（pve-1。先に動かす。30 秒何も来なければ、長さごとの受信数を出して終わる）
+python3 -c '
+import socket, collections
+s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM); s.bind(("10.0.4.1", 5999)); s.settimeout(30)
+c = collections.Counter()
+try:
+    while True: c[len(s.recv(65535))] += 1
+except socket.timeout: print(sorted(c.items()))'
+# 送信（pve-2）
+python3 -c '
+import socket, time
+s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+for n in [199,200,201,202,4283,4284,4285,4286,8367,8368,8369,8370]:
+    for _ in range(50): s.sendto(bytes(n), ("10.0.4.1", 5999)); time.sleep(0.01)'
+```
+
+3 台が終わったら、6 方向すべてで適用前の測定と E を行い、CRC の増分 0、ロス 0%。その後 24 時間、`rx_crc_errors`がほぼ増えず、`tbnet_pad_frames_total`が増えることを確かめる。
+
+### カーネル更新
+
+| 状況 | 起こること | 対応 |
+|---|---|---|
+| in-tree の srcversion が同じ | カーネルの postinst で DKMS が導入し、initramfs に入る | なし |
+| ヘッダの展開が後になった | apt の最後のフック（`90tbnet-pad`）が導入して initramfs を作り直す | なし |
+| srcversion が変わった | DKMS はスキップし、そのカーネルは in-tree で起動する（apt は成功）。`TbnetPadNotActive` | README の「ソースの差し替え」の PR を出し、再起動の前にロールを流す |
+| 検証済みなのにコンパイルに失敗 | カーネルの postinst が失敗し、`pvectl upgrade`は再起動の前で止まる | `dkms remove thunderbolt-net-pad/<版> --all`のあと`dpkg --configure -a`、`pvectl resume`。ソースかパッチを直してロールを流し直す |
+
+- 再起動の前に確かめるときは、`systemctl start tbnet-pad-metrics.service`のあと`cat /var/lib/node_exporter/textfile_collector/tbnet_pad.prom`。新しいカーネルの`tbnet_pad_dkms_installed`が 1 なら、次の起動でも効く。最初のカーネル更新では必ず見る
+- 最新のカーネルが未検証のままロールを流すと失敗して止まる。ほかのロールを流すときは`--skip-tags thunderbolt_net_pad`を付ける
+- ロールが版を指定して入れた`proxmox-headers-<kver>`は`autoremove`されないことがある。古いカーネルを消すときに確かめる
+
+### ロールバック
+
+1. すぐ止める（リンクは切れない）：`echo N > /sys/module/thunderbolt_net/parameters/pad_crc_hole`
+2. 起動時の既定も無効にする：`tbnet_pad_enabled: false`でロールを流す
+3. 外す：`tbnet_pad_state: absent`（または`host_vars`の行を消す）でロールを流し、`pvectl reboot node pve-X`。起動後の`/sys/module/thunderbolt_net/srcversion`が in-tree の値になる（`7.0.14-32-pve`なら`06770F7AEDC4194D31DF348`）
+4. メッシュが上がらないときは、GRUB で古いカーネルを選ぶか、LAN から入って 3 を行う。受信側は変えていないので、適用済みと未適用が混ざっても通信できる
 
 ## `--check --diff`の結果
 

@@ -1,0 +1,6 @@
+[Unit]
+Description=Export the thunderbolt_net padding state to the node_exporter textfile collector
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/bin/tbnet-pad-metrics.sh

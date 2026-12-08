@@ -425,6 +425,31 @@ additionalPrometheusRulesMap:
         for: 15m
         labels:
           severity: warning
+      # 以下は tbnet-pad-metrics.sh（ロール thunderbolt_net_pad）が書く値。ロールを入れていないノードには系列がないので鳴らない。
+      # kernel ラベルは稼働中と導入済み最新の 2 つ。dkms_installed は initramfs への反映も条件にしている
+      - alert: TbnetPadNotActive
+        annotations:
+          summary: '{{ $labels.node }} で thunderbolt_net のパディングが効いていない{{ if $labels.kernel }}（{{ $labels.kernel }} に未反映）{{ end }}'
+          description: in-tree のドライバだと 253〜256B のフレームが落ちる。kernel があれば、そのカーネルの DKMS 版か initramfs がない（再起動の前に直す）。tbnet_pad_intree_verified が 0 ならソースの差し替え、1 ならロールを流し直す。kernel がなければ、導入済みだが未再起動（docs/phase5.md）
+        expr: |
+          tbnet_pad_dkms_installed{job="node"} == 0
+          or on(node)
+          tbnet_pad_module_loaded{job="node"} == 0
+        for: 10m
+        labels:
+          severity: warning
+      # A/B の検証や緊急停止のあとの戻し忘れ
+      - alert: TbnetPadDisabled
+        annotations:
+          summary: '{{ $labels.node }} の pad_crc_hole が N のまま'
+          description: 意図していなければ echo Y > /sys/module/thunderbolt_net/parameters/pad_crc_hole。起動時の値は tbnet_pad_enabled
+        expr: |
+          tbnet_pad_enabled{job="node"} == 0
+          and on(node)
+          tbnet_pad_module_loaded{job="node"} == 1
+        for: 30m
+        labels:
+          severity: warning
     # mgr の prometheus module は active な mgr だけが値を返し、instance がその mgr になる。
     # mgr が切り替わってもアラートが続くように instance を落とす
     - name: ceph

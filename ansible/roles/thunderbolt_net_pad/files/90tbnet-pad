@@ -1,0 +1,2 @@
+// ansible の roles/thunderbolt_net_pad が配る。中身は /usr/local/bin/tbnet-pad-apt-hook.sh の冒頭
+DPkg::Post-Invoke { "if [ -x /usr/local/bin/tbnet-pad-apt-hook.sh ]; then /usr/local/bin/tbnet-pad-apt-hook.sh || true; fi"; };

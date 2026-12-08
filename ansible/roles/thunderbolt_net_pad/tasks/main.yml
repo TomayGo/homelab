@@ -1,0 +1,15 @@
+# thunderbolt_net の送信側で 253〜256B のフレームを 260B にパディングする DKMS モジュール（README.md）。
+# このロールは再起動もモジュールの再読み込みもしない
+- name: tbnet_pad_state is present or absent
+  ansible.builtin.assert:
+    that: tbnet_pad_state in ['present', 'absent']
+    quiet: true
+
+# import_tasks（静的）にする。include_tasks だと `--tags thunderbolt_net_pad` が読み込んだ先に及ばない
+- name: Install the padding module
+  ansible.builtin.import_tasks: present.yml
+  when: tbnet_pad_state == 'present'
+
+- name: Remove the padding module
+  ansible.builtin.import_tasks: absent.yml
+  when: tbnet_pad_state == 'absent'
