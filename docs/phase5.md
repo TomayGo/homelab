@@ -15,7 +15,7 @@
 | pve_network | `/etc/network/interfaces`（テンプレート。ホストごとの値は`host_vars`）、稼働中の`bond0`の primary（`ifupdown2`が稼働中の bond の`bond-primary`を無視するので、`post-up`とタスクで`nic0`にする） | `ifreload -a` |
 | frr | `frr.conf`（hostname、router-idをテンプレート化）、`daemons` | reload / restart |
 | sysctl | `/etc/sysctl.d/90-usb4-ecmp.conf` | `sysctl --system` |
-| thunderbolt_net | udevルール（85、99）、modules-load、`thunderbolt-ecmp.service`と`-setup.sh`、`thunderbolt-net-recover.sh` | udev reload、daemon-reload |
+| thunderbolt_net | udevルール（85、99）、modules-load、`thunderbolt-ecmp.service`と`-setup.sh`、`thunderbolt-net-recover.sh`（`networking.service`の完了を待ってから動く。起動中に`ifup -a`と`ifupdown2`のロックを取り合うと`bond0`と`vmbr0`が作られないため。設定どおりで carrier があるリンクは`ifdown`/`ifup`しない） | udev reload、daemon-reload |
 | thunderbolt_net_pad | 253〜256B のフレームをパディングする DKMS モジュール、initramfs と apt のフック、指標の timer（既定は`absent`。下の「thunderbolt-net のパディング」） | -（再起動もモジュールの再読み込みもしない） |
 | thunderbolt_irq | `thunderbolt-irq-affinity.sh`（PCIのバス番号に依存しない。データ用の割り込みを最大60秒待ち、4つ固定できなければ失敗する）、unit | 再実行 |
 | cpufreq | `cpufreq-epp.sh`、unit（起動時に全 CPU を governor `powersave`、EPP `balance_performance` にする。値は`defaults`） | 再実行 |
