@@ -14,12 +14,16 @@ kind: CronJob
 #                     1 行で書けないので、毎日除外する。PVE の fstrim.timer を分散させたら、0-2,5-23 に戻すことを検討する
 #   03:00〜04:59 JST: 日次の PVC バックアップの窓（pvc-backup の schedule は 03:10〜03:58）
 # 注意: この除外は起動時刻にしか効かない。前日の夜に起動してゲートで待っている Job は、00:00〜01:59 に開くことがある
+# （日曜 23:30 起動の分は、月曜の fstrim の窓へ持ち越すことがある）。
+# maxNoOfPodsToEvictTotal を 10 に戻すときに、PVE の fstrim.timer の分散とあわせて、この持ち越しを見直す
 # timeZone を Asia/Tokyo にして JST のまま書く（pvc-backup の CronJob と同じ）
 schedule: "*/30 2,5-23 * * *"
 timeZone: Asia/Tokyo
 startingDeadlineSeconds: 300
-# 成功した Job は直近の 3 回分しか残らない（30 分ごとなので約 90 分）。ログで確かめるときは、残っているうちに見る
-successfulJobsHistoryLimit: 3
+# Loki が無いので、ログは Job の Pod と一緒に消える。本番化の直後は、最初の本番実行のログを後から確かめられるように、
+# 成功した Job を 48 件残す（約 1 日分。ttlSecondsAfterFinished の 24 時間でも消える）。
+# maxNoOfPodsToEvictTotal を 10 に引き上げるときに、3 へ戻す
+successfulJobsHistoryLimit: 48
 failedJobsHistoryLimit: 3
 ttlSecondsAfterFinished: 86400
 # ゲートは 3 時間待っても開かなければ exit 1 で終わる（下の GATE_TIMEOUT_SECONDS）。
@@ -58,8 +62,8 @@ deschedulerPolicy:
   # 本番化の直後は合計を 1 に絞る。2026-12-06〜07 のようにノードの Ready が再起動なしで何度も遷移する状態が再発して、
   # 判定がずれても、1 回で動くのが 1 Pod で済むようにするため。最初の本番実行を目で確かめたら、合計を 10 に上げる。
   # 1 の間は偏りの解消に時間がかかり、ローリングの直後は NodeMemoryRequestsNearFull が鳴ることがある。
-  # 上限に当たった回は、2 本目の候補に Warning の Event（EvictionFailed: total eviction limit exceeded）が付き、
-  # ログに Error evicting pod の行が出る（どちらも想定どおり）
+  # 上限に当たった回は、2 本目の候補に Warning の Event（EvictionFailed: total eviction limit exceeded）が付くことがある
+  # （CronJob のプロセス終了が先だと届かない場合もある）。上限に当たったかは、ログの Error evicting pod ... limit=1 の行で確かめる（想定どおり）
   maxNoOfPodsToEvictPerNode: 6
   maxNoOfPodsToEvictTotal: 1
   # PDB で断られたときに Event を残す
