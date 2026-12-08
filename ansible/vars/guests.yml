@@ -56,7 +56,8 @@ guests:
     sockets: 1
     cpu: host
     memory: 6144
-    balloon: 2048
+    # PCI パススルー（hostpci）のためホストは memory の全量を固定する。balloon を絞っても pve-2 の空きは増えず、ゲストが足りなくなるだけ
+    balloon: 4096
     onboot: 1
     agent: 1
     bios: seabios
