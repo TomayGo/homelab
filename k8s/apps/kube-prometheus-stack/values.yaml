@@ -522,8 +522,7 @@ additionalPrometheusRulesMap:
       # ノードごとの memory request の割合（Allocatable 比）。偏りを見る。describe の Allocated resources と同じ見方で、
       # CNPG の plugin-barman-cloud のような native sidecar（restart_policy が Always の init container）を足している
       # （KSM の kube_pod_container_resource_requests には入らない）。Job（夜間の PVC バックアップ）は N-1 のルールと同じく数えない。
-      # N-1 のルールとは数え方が違う（上の「注意」を参照）。これを使うアラート（NodeMemoryRequestsNearFull）は、
-      # dry-run の間は偏りが直らず cp-3 が 93% 前後で鳴り続けるので、Phase 1b で入れる
+      # N-1 のルールとは数え方が違う（上の「注意」を参照）。下の NodeMemoryRequestsNearFull で使う
       # request は N-1 のルールと同じく 90 秒以内に scrape された series だけを、(namespace, pod, container) ごとに 1 本にして使う
       - record: node:kube_pod_memory_requests:ratio
         expr: |
@@ -544,6 +543,28 @@ additionalPrometheusRulesMap:
             unless on(namespace, pod) kube_pod_owner{owner_kind="Job"}
           )
           / on(node) max by(node)(kube_node_status_allocatable{resource="memory"})
+      # descheduler（k8s/apps/descheduler）が効いていない状態を知らせる。
+      # 定常時の最大ノードは約 89%（cp-3）。descheduler の偏差方式は、平均 + 10pt をわずかに下回ったところで止まる
+      # （例: 12/08 の平均 77.4% なら約 87%、12/06 のような偏りのときは 81〜85%）。
+      # 90 分は「ゲートの 30 分 + 実行 2 回」で直るはずのものが直っていない、という意味。
+      # これは退避の上限が 1 ノード 6 / 合計 10 のときの見込みで、本番化直後の合計 1 の間は、直る途中でも鳴ることがある。
+      # また、schedule（*/30 2,5-23）には 2.5 時間の空き（23:30→02:00 と 02:30→05:00）があるので、
+      # その直前に uncordon したときは、2 回目の実行より前に for: 90m が鳴ることがある。
+      # メンテ中（cordon 中のノードがある間）は偏りが出て当然なので鳴らさない
+      - alert: NodeMemoryRequestsNearFull
+        annotations:
+          summary: '{{ $labels.node }} の memory request が Allocatable の {{ $value | humanizePercentage }} で、90 分続いている'
+          description: |
+            ノード間の偏りが descheduler で直っていない。Pending の Pod（podAffinity で置き場所が限られる netbox-worker など）が出やすい。
+            descheduler の Job のログ（gate: waiting の理由、Node has been classified）と、退避数の上限（maxNoOfPodsToEvictTotal）を見る。
+            PVC 付きの Pod は descheduler が動かさないので、それが 1 台に固まっているときは、手で動かす。
+            全ノードが高い場合は、偏りではなく容量不足の可能性がある
+        expr: |
+          node:kube_pod_memory_requests:ratio > 0.92
+          unless on() (max(kube_node_spec_unschedulable) > 0)
+        for: 90m
+        labels:
+          severity: warning
     # apiserver に、期限の近いクライアント証明書で認証した要求が来ているか。
     # chart 既定の KubeClientCertificateExpiration は 1% 分位点で見るので、Talos 自身の短期証明書でも鳴る。
     # Talos の machined（k8s.NodeApplyController）は、Node の label や annotation が変わるたびに、
