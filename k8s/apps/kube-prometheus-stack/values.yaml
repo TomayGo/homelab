@@ -600,6 +600,56 @@ additionalPrometheusRulesMap:
         for: 5m
         labels:
           severity: critical
+    # 数秒〜1 分で終わるコントロールプレーンの停滞を知らせる。chart 既定の KubeNodeNotReady / KubeNodeUnreachable /
+    # KubeNodeReadinessFlapping / KubePodNotReady は for: 15m、etcd のアラートは 5〜20 分なので、
+    # 2026-12-06〜08 の apiserver の再起動や Ready の往復は、ほとんど通知されなかった。
+    # ここの 3 本は for: を付けない。閾値は 2026-11-23〜12-08 の 15 日分の Thanos の値で決めた
+    - name: control-plane-short-stall
+      rules:
+      # 計画した再起動（Talos の更新、ノードのローリング、設定の適用）でも鳴る。理由の分からない再起動を見逃さないほうを取る
+      - alert: KubeApiserverRestarted
+        annotations:
+          summary: '{{ $labels.instance }} の kube-apiserver が再起動した'
+          description: |
+            直近 15 分に、kube-apiserver のプロセスの起動時刻が変わった。計画した作業（Talos の更新、ノードの再起動、設定の適用）でも鳴る。
+            心当たりがなければ、`kubectl -n kube-system logs kube-apiserver-<ノード名> --previous` と `talosctl -n <ノード> dmesg`、同じ時間帯の etcd の fsync と PVE の I/O を見る
+        expr: changes(process_start_time_seconds{job="apiserver"}[15m]) > 0
+        labels:
+          severity: warning
+      # kubelet は Node の status を PATCH で更新し、PUT は平常時 0 回（99 パーセンタイル）。PUT が増えるのは、
+      # node lifecycle controller が Ready を Unknown に書き換えるときなど。KSM の Ready は 30 秒ごとの scrape なので、
+      # それより短い往復を取りこぼす。1 台が落ちたままの場合（PUT は 1 回程度）は鳴らず、KubeNodeNotReady に任せる
+      - alert: KubeNodeStatusChurn
+        annotations:
+          summary: 'Node の status の書き換えが 5 分で約 {{ $value | printf "%.0f" }} 回あった'
+          description: |
+            Node の status への PUT が増えている。ノードの Ready が短時間で往復しているか、コントロールプレーンが停滞している可能性がある。
+            `kubectl get events -A --field-selector involvedObject.kind=Node` と `kubectl describe node` の Conditions、etcd の fsync と PVE の I/O を見る
+        expr: |
+          sum(increase(apiserver_request_total{job="apiserver",resource="nodes",subresource="status",verb="PUT"}[5m])) > 2
+        keep_firing_for: 15m
+        labels:
+          severity: warning
+      # phase が Running のまま Ready でない Pod の数。drain で消えた Pod や終わった Job は数えないので、
+      # Ready の Pod の総数の減り方を見るより誤報が少ない。15 日間で、停滞のとき以外は最大 5（12/06 の計画したローリングを含む）。
+      # 谷は scrape 1 回分（30 秒）しかないことが多いので、直近 2 分の最大を見る
+      - alert: KubeManyPodsNotReady
+        annotations:
+          summary: 'Running のまま Ready でない Pod が一時的に {{ $value }} 個になった'
+          description: |
+            多数の Pod が同時に Ready でなくなった。node lifecycle controller がノードを NotReady と判定したか、kubelet や apiserver が停滞した可能性がある。
+            数秒〜1 分で戻ることがある。`kubectl get pods -A -o wide` でノードの偏りを見て、etcd の fsync と PVE の I/O（fstrim、バックアップ）を確かめる
+        expr: |
+          max_over_time(
+            count(
+              (max by(namespace, pod)(kube_pod_status_ready{job="kube-state-metrics",condition="true"}) == 0)
+              and on(namespace, pod)
+              (max by(namespace, pod)(kube_pod_status_phase{job="kube-state-metrics",phase="Running"}) == 1)
+            )[2m:15s]
+          ) >= 8
+        keep_firing_for: 15m
+        labels:
+          severity: warning
 defaultRules:
   disabled:
     # 上の NodeFailureMemoryNotTolerated に置き換えた
