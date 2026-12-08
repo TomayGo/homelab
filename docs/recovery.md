@@ -50,7 +50,7 @@ qm create 110 --name bastion --memory 4096 --balloon 0 --cores 2 --cpu host --os
   --scsihw virtio-scsi-single --agent enabled=1 --onboot 1 --serial0 socket --vga serial0 \
   --net0 virtio,bridge=vmbr0
 qm importdisk 110 /var/lib/vz/template/iso/<debian-genericcloud>.qcow2 ceph-pool
-qm set 110 --scsi0 ceph-pool:vm-110-disk-0 --boot order=scsi0 --ide2 ceph-pool:cloudinit \
+qm set 110 --scsi0 ceph-pool:vm-110-disk-0,discard=on,iothread=1,mbps_rd=200,mbps_rd_max=250 --boot order=scsi0 --ide2 ceph-pool:cloudinit \
   --ipconfig0 ip=192.168.1.78/24,gw=192.168.1.1 --nameserver 192.168.1.1 --sshkeys <公開鍵のファイル>
 qm resize 110 scsi0 20G
 qm start 110

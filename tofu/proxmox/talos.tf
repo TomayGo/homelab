@@ -58,6 +58,12 @@ resource "proxmox_virtual_environment_vm" "talos" {
     ssd          = false
     backup       = true
     replicate    = true
+
+    # Read の上限（MiB/s）。VM の読み込みで LAN と etcd が詰まらないようにする（2026-12-08）
+    speed {
+      read           = 200
+      read_burstable = 250
+    }
   }
 
   efi_disk {
