@@ -1,0 +1,12 @@
+# {{ ansible_managed }}
+# 標準の fstrim.timer（weekly + RandomizedDelaySec=100min）は 3 台が月曜の同じ時間帯に走る。
+# 同じ Ceph を共有する VM の書き込み待ちが伸びて etcd に波及したので、ノードごとに曜日を分ける
+[Timer]
+# 空の指定で、標準の OnCalendar=weekly を消す
+OnCalendar=
+OnCalendar={{ pve_fstrim_on_calendar }}
+RandomizedDelaySec=0
+AccuracySec=1min
+# 保守で止めていたノードが起動直後に追いかけて実行し、他のノードの枠や復旧作業に重ならないようにする。
+# 代わりに、停止していて逃した週の分は実行されない（次の週まで待つ）
+Persistent=false

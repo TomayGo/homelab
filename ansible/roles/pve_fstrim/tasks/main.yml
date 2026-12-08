@@ -1,0 +1,46 @@
+- name: pve_fstrim_on_calendar is set
+  ansible.builtin.assert:
+    that: pve_fstrim_on_calendar | string | trim | length > 0
+    fail_msg: "pve_fstrim_on_calendar が空。host_vars/{{ inventory_hostname }}.yml に、他のノードと重ならない時刻を書く"
+    quiet: true
+
+- name: /etc/systemd/system/fstrim.timer.d
+  ansible.builtin.file:
+    path: /etc/systemd/system/fstrim.timer.d
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: /etc/systemd/system/fstrim.timer.d/override.conf
+  ansible.builtin.template:
+    src: fstrim.timer.override.conf.j2
+    dest: /etc/systemd/system/fstrim.timer.d/override.conf
+    owner: root
+    group: root
+    mode: "0644"
+  notify: Reload systemd for fstrim.timer
+
+- name: Flush handlers before checking the timer
+  ansible.builtin.meta: flush_handlers
+
+- name: fstrim.timer is enabled and running
+  ansible.builtin.import_role:
+    name: systemd_unit
+    tasks_from: enable
+  vars:
+    systemd_unit_name: fstrim.timer
+    systemd_unit_state: started
+
+# daemon-reload のとき、新しい枠が前回の実行より後ですでに過ぎていると、その場で fstrim が走る
+# （systemd は次の時刻を前回の実行時刻から数える）。pve.yml は serial: 1 だが fstrim.service の終了は待たないので、
+# 次のノードに進む前にここで待ち、適用そのもので 2 台の fstrim が重ならないようにする。
+# fstrim.service は Type=oneshot なので、実行中の ActiveState は activating
+- name: Wait for a running fstrim.service to finish
+  ansible.builtin.command: systemctl show -p ActiveState --value fstrim.service
+  register: pve_fstrim_service_state
+  until: pve_fstrim_service_state.stdout != 'activating'
+  retries: 180
+  delay: 10
+  changed_when: false
+  when: not ansible_check_mode

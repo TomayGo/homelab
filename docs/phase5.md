@@ -23,6 +23,7 @@
 | pve_exporter | `/opt/pve-exporter`のvenv（prometheus-pve-exporter 3.10.1）、`pve.yml`（トークンはSOPS）、unit | 再起動 |
 | pvectl | `/usr/local/bin/pvectl`（TomayGo/pvectlのリリース。バージョンが違うときだけ入れ直す。`maintenance.lock`がある、または新しい`heartbeat.json`（120秒以内。負の値と測れなかったときも）があれば失敗させる。bastion（`pvectl_role: offcluster`）は、これに加えて、bastionで`pvectl`が動いている、`ssh`で着いたノードの版が違うときも失敗させる）、bash補完 | - |
 | superio_fan | `/usr/local/sbin/superio-fan-metrics`（ITE IT8613E のファン回転数と温度を textfile collector に書く）、`/etc/default/superio-fan-metrics`、service と 15 秒ごとの timer | daemon-reload |
+| pve_fstrim | `/etc/systemd/system/fstrim.timer.d/override.conf`（fstrim の実行枠をノードごとに分ける。時刻は`host_vars`の`pve_fstrim_on_calendar`） | daemon-reload |
 
 exporterのバージョンは、2026-10-09にRenovateのPRで更新したあとの値（取り込んだ時点では1.11.1、1.11.0、3.9.0）。
 
@@ -81,6 +82,24 @@ DKMS の out-of-tree ドライバを入れるとカーネル更新のたびに�
 - pve-3 のファンは同じ PWM でも回転数が高い（2026-10 に交換したもの）
 - 160 より上はアイドルで 2〜4°C しか下がらないのに、回転数は 1900 → 3200 rpm と大きく上がる。上限を 160 にした
 - ゲインは簡易モデル（上の表の冷え方、時定数 90 秒）でシミュレーションして決めた。ゲイン 4、1 回 8 では 5 分平均の遅れで振動した
+
+## fstrim の分散（2026-12-08 追加）
+
+標準の`fstrim.timer`（`weekly`、`RandomizedDelaySec=100min`、`Persistent=true`）は3台が月曜の同じ時間帯に走る。2026-12-07の実行では全VMの書き込み待ちが4.5msから30〜54msに伸び、`pve-1`の実行中にetcdのヘルスチェックが失敗した。`pve_fstrim`ロールで曜日を分ける。
+
+| ノード | 実行枠（JST） |
+|---|---|
+| pve-1 | 火曜 14:00 |
+| pve-2 | 水曜 14:00 |
+| pve-3 | 木曜 14:00 |
+
+日次のPVCバックアップ（03:10〜）、日曜のCNPG、3日ごと10:00のvzdumpを避け、様子を見られる昼にした。`Persistent=false`なので、停止していて逃した週は実行されない。
+
+適用するときの注意：新しい枠が前回の実行より後ですでに過ぎているノードは、`daemon-reload`の直後にfstrimが走る（systemd 257の`src/core/timer.c`を読んだ内容で、実機では未確認）。昼の様子を見られる時間に、1台ずつ適用する。
+
+1. `ansible-playbook playbooks/pve.yml --tags pve_fstrim --check --diff`で、変わるのが`override.conf`だけなのを確かめる
+2. `ansible-playbook playbooks/pve.yml --tags pve_fstrim --limit pve-1`で適用する。ロールは、走り始めたfstrimが終わるまで待つ
+3. そのノードで`systemctl list-timers fstrim.timer`の次回が表の枠になったことと、`systemctl is-active fstrim.service`が`inactive`なことを確かめてから、`pve-2`、`pve-3`に進む
 
 ## `--check --diff`の結果
 

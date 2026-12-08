@@ -1,0 +1,4 @@
+# daemon-reload だけで、動いている timer に新しい設定が入る。timer は restart しない
+- name: Reload systemd for fstrim.timer
+  ansible.builtin.systemd_service:
+    daemon_reload: true

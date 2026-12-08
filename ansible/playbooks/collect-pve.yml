@@ -49,6 +49,8 @@
       - /usr/local/sbin/pve-gdrive-upload.sh
       - /etc/systemd/system/pve-gdrive-upload.service
       - /etc/systemd/system/pve-gdrive-upload.timer
+      # pve_fstrim
+      - /etc/systemd/system/fstrim.timer.d/override.conf
   tasks:
     - name: Fetch files
       ansible.builtin.fetch:

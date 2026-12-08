@@ -1,0 +1,3 @@
+# fstrim.timer の実行時刻（systemd の OnCalendar= の書式）。ノードごとに違う枠を host_vars で指定する。
+# 共通の既定値を置くと、指定を忘れたノードどうしが同じ時刻に重なるので、空にしてタスクの assert で止める
+pve_fstrim_on_calendar: ""
