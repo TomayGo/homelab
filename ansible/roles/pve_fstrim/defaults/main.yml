@@ -1,3 +1,12 @@
 # fstrim.timer の実行時刻（systemd の OnCalendar= の書式）。ノードごとに違う枠を host_vars で指定する。
 # 共通の既定値を置くと、指定を忘れたノードどうしが同じ時刻に重なるので、空にしてタスクの assert で止める
 pve_fstrim_on_calendar: ""
+
+# fstrim を区間に分けて捨てるときの 1 区間の長さ（MiB、/usr/local/sbin/pve-fstrim-chunked.sh --chunk-mib）。
+# ext4 のブロックグループ 128 MiB と、thin LV の discard 上限（DISC-MAX）64 MiB のどちらの倍数でもある値（128 の倍数）にする。
+# 512 MiB は Crucial P3（QLC）への 1 回の discard を 1〜1.5 秒ほどに抑える大きさ
+pve_fstrim_chunk_mib: 512
+
+# 1 バイト以上捨てた区間の直後に休む秒数（--sleep-sec）。0 B の区間では休まない。
+# 空きが少ない通常の週（4〜11 GiB）は 1〜2 分で終わり、再起動直後の全量（131〜170 GiB）でも 20〜25 分ほどに散らばる
+pve_fstrim_sleep_sec: 3

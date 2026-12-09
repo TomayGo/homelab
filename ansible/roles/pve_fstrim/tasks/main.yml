@@ -4,6 +4,28 @@
     fail_msg: "pve_fstrim_on_calendar が空。host_vars/{{ inventory_hostname }}.yml に、他のノードと重ならない時刻を書く"
     quiet: true
 
+- name: pve_fstrim_chunk_mib and pve_fstrim_sleep_sec are valid
+  ansible.builtin.assert:
+    that:
+      - pve_fstrim_chunk_mib is integer
+      - pve_fstrim_chunk_mib > 0
+      # ext4 のブロックグループ（128 MiB）と thin LV の DISC-MAX（64 MiB）の境界に区間を揃える
+      - pve_fstrim_chunk_mib % 128 == 0
+      - pve_fstrim_sleep_sec is integer
+      - pve_fstrim_sleep_sec >= 0
+    fail_msg: >-
+      pve_fstrim_chunk_mib は 128 の倍数の正の整数（{{ pve_fstrim_chunk_mib }}）、
+      pve_fstrim_sleep_sec は 0 以上の整数（{{ pve_fstrim_sleep_sec }}）にする
+    quiet: true
+
+- name: /usr/local/sbin/pve-fstrim-chunked.sh
+  ansible.builtin.copy:
+    src: pve-fstrim-chunked.sh
+    dest: /usr/local/sbin/pve-fstrim-chunked.sh
+    owner: root
+    group: root
+    mode: "0755"
+
 - name: /etc/systemd/system/fstrim.timer.d
   ansible.builtin.file:
     path: /etc/systemd/system/fstrim.timer.d
@@ -19,7 +41,24 @@
     owner: root
     group: root
     mode: "0644"
-  notify: Reload systemd for fstrim.timer
+  notify: Reload systemd for fstrim
+
+- name: /etc/systemd/system/fstrim.service.d
+  ansible.builtin.file:
+    path: /etc/systemd/system/fstrim.service.d
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: /etc/systemd/system/fstrim.service.d/override.conf
+  ansible.builtin.template:
+    src: fstrim.service.override.conf.j2
+    dest: /etc/systemd/system/fstrim.service.d/override.conf
+    owner: root
+    group: root
+    mode: "0644"
+  notify: Reload systemd for fstrim
 
 - name: Flush handlers before checking the timer
   ansible.builtin.meta: flush_handlers
@@ -36,12 +75,14 @@
 # （systemd は次の時刻を前回の実行時刻から数える）。pve.yml は serial: 1 だが fstrim.service の終了は待たないので、
 # 次のノードに進む前にここで待ち、適用そのもので 2 台の fstrim が重ならないようにする。
 # fstrim.service は Type=oneshot なので、実行中の ActiveState は activating。
-# systemd_service モジュールは状態を変える指定が要り、読むだけには使えないので command にする
+# systemd_service モジュールは状態を変える指定が要り、読むだけには使えないので command にする。
+# 待つ上限は 40 分（240 回 × 10 秒）。区間に分けた fstrim は、再起動直後の全量（131〜170 GiB）で 20〜25 分ほどかかる
+# （1 区間 512 MiB を約 1〜1.5 秒で捨て、捨てた区間のあとに 3 秒休む）ので、30 分では余裕が少ない
 - name: Wait for a running fstrim.service to finish
   ansible.builtin.command: systemctl show -p ActiveState --value fstrim.service  # noqa: command-instead-of-module
   register: pve_fstrim_service_state
   until: pve_fstrim_service_state.stdout != 'activating'
-  retries: 180
+  retries: 240
   delay: 10
   changed_when: false
   when: not ansible_check_mode
