@@ -1,0 +1,14 @@
+# {{ ansible_managed }}
+# 標準の fstrim.service は fstab の各ファイルシステムを 1 回の FITRIM で全部捨てる。空きが大きいとき（再起動直後など）に
+# NVMe（Crucial P3、QLC）へ discard が連続で入り、同じ NVMe 上の Ceph OSD の書き込み待ちが伸びるので、
+# 区間（fstrim -o / -l）に分けて、捨てた区間のあとに休むスクリプトに差し替える。
+# 起動は fstrim.timer（fstrim.timer.d/override.conf の枠）のまま。
+# サンドボックス（PrivateDevices=no、SystemCallFilter=@system-service など）は標準のままにしてある。
+# スクリプトが使う blockdev（デバイスを read-only で開く）、findmnt、sleep、flock、fstrim は、この範囲で動くはずだが、
+# 実機のサンドボックスの中では未確認（最初の timer 実行で確かめる。止まっても service が失敗するだけで、何も捨てない）
+[Service]
+# 空の指定で、標準の ExecStart=/sbin/fstrim --listed-in ... を消す
+ExecStart=
+ExecStart=/usr/local/sbin/pve-fstrim-chunked.sh --chunk-mib {{ pve_fstrim_chunk_mib }} --sleep-sec {{ pve_fstrim_sleep_sec }}
+# journal で `journalctl -u fstrim.service -t pve-fstrim-chunked` のように追える名前にする
+SyslogIdentifier=pve-fstrim-chunked

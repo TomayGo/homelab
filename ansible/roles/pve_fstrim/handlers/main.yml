@@ -1,4 +1,5 @@
-# daemon-reload だけで、動いている timer に新しい設定が入る。timer は restart しない
-- name: Reload systemd for fstrim.timer
+# daemon-reload だけで、動いている timer に新しい設定が入る（timer は restart しない）。
+# fstrim.service の drop-in は、次に service が起動するときから効く（動いている最中の service には効かない）
+- name: Reload systemd for fstrim
   ansible.builtin.systemd_service:
     daemon_reload: true

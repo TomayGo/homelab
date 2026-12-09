@@ -59,6 +59,8 @@
       - /etc/systemd/system/pve-gdrive-upload.timer
       # pve_fstrim
       - /etc/systemd/system/fstrim.timer.d/override.conf
+      - /etc/systemd/system/fstrim.service.d/override.conf
+      - /usr/local/sbin/pve-fstrim-chunked.sh
   tasks:
     - name: thunderbolt_net_pad DKMS source directories
       ansible.builtin.find:
