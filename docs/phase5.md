@@ -116,7 +116,7 @@ DKMS の out-of-tree ドライバを入れるとカーネル更新のたびに�
 - 対象は、標準と同じく`/etc/fstab`に載っていて、いま rw でマウントされている`/dev/`配下のブロックデバイス上の FS（`pve-3`では`/`、`/boot/efi`、`/var/lib/vz-stage`の 3 つ。swap、`proc`、未マウントの`nofail`は外れる）。範囲の上限は`blockdev --getsize64`で読んだデバイスの大きさで、最後の区間は末尾に切り詰める。FS がデバイスより小さいときは、ext4 が 2 区間目以降に返す`EINVAL`を末尾として扱う
 - `-m`（最小の長さ）は付けない。付けると ext4 が「このブロックグループは捨て済み」の印を残さず、2 回目以降の実行が速くならない
 - discard に対応しない FS は`--quiet-unsupported`で飛ばす。1 つのマウントポイントで失敗しても残りを続け、最後に終了コード 1 で終わる（その区間以降は、そのマウントポイントだけ諦める）。`/run/pve-fstrim-chunked.lock`で、手で動かしたときや timer と二重に走らないようにする
-- サンドボックス（`PrivateDevices=no`、`SystemCallFilter=@default @file-system @basic-io @system-service`、`MemoryDenyWriteExecute=yes`など）は標準のまま。スクリプトが使う`blockdev`、`findmnt`、`sleep`、`flock`、`fstrim`はこの範囲で動く
+- サンドボックス（`PrivateDevices=no`、`SystemCallFilter=@default @file-system @basic-io @system-service`、`MemoryDenyWriteExecute=yes`など）は標準のまま。スクリプトが使う`blockdev`、`findmnt`、`sleep`、`flock`、`fstrim`はこの範囲で動くはずだが、**実機のサンドボックスの中では未確認**（`pve-3`の root シェルでの`blockdev`、`findmnt`、`fstrim --dry-run`は確認した）。最初の実行（`pve-3`の 12-10 14:00）が、サンドボックス込みの初の実行になる。サンドボックスで止まっても、`fstrim.service`が失敗するだけで何も捨てず（journal に出る）、標準の挙動に戻すには drop-in を消す
 - `Type=oneshot`の`TimeoutStartSec`は既定で無制限。ロールの待ちタスクは 40 分（240 回 × 10 秒）まで待つ
 
 journal（`journalctl -u fstrim.service -t pve-fstrim-chunked`）には、マウントポイントごとに`start`（デバイスの大きさ）、`chunk`（捨てた区間だけ。`offset_mib`、`trimmed_bytes`、`took_ms`）、`done`（FS 種別、`trimmed_bytes`、`nonzero_chunks`、`elapsed_sec`）、最後に`finish`が出る。これまで測っていなかった FS ごとの量と所要時間が、ここで追える。
@@ -125,9 +125,9 @@ journal（`journalctl -u fstrim.service -t pve-fstrim-chunked`）には、マウ
 
 1. `bastion`で`git pull`し、`cd /opt/homelab/ansible && ansible-playbook playbooks/pve.yml --tags pve_fstrim --limit pve-3 --check --diff`で、変わるのが`pve-fstrim-chunked.sh`と`fstrim.service.d/override.conf`だけなのを確かめる
 2. `--check --diff`を外して適用する
-3. `pve-3`で`systemd-analyze verify fstrim.service`が何も出さないこと、`systemctl cat fstrim.service`の末尾に drop-in の`ExecStart=`が入っていること、`systemctl list-timers fstrim.timer`の次回が木曜 14:00 のままなことを確かめる
-4. `/usr/local/sbin/pve-fstrim-chunked.sh --dry-run`（何も捨てない）で、3 つのマウントポイントが区間に分かれて回ることを確かめる。実際に捨てるのは、次の 14:00 の timer に任せる
-5. 実行後は`journalctl -u fstrim.service -t pve-fstrim-chunked --since today`で、`finish`の`failed=0`と、マウントポイントごとの`elapsed_sec`を確かめる。通常週は 1〜2 分で終わる
+3. `pve-3`で`systemd-analyze verify fstrim.service`に`fstrim.service`のエラーが出ないこと（無関係な警告は出ることがある）、`systemctl cat fstrim.service`の末尾に drop-in の`ExecStart=`が入っていること、`systemctl list-timers fstrim.timer`の次回が木曜 14:00 のままなことを確かめる
+4. `/usr/local/sbin/pve-fstrim-chunked.sh --dry-run`（何も捨てない。root シェルで動かすので、サンドボックスの確認にはならない）で、3 つのマウントポイントが区間に分かれて回ることを確かめる。実際に捨てるのは、次の 14:00 の timer に任せる
+5. 実行後は`journalctl -u fstrim.service -t pve-fstrim-chunked --since today`で、`finish`の`failed=0`と、マウントポイントごとの`elapsed_sec`を確かめる。`pve-3`は 12-09 00:22 に再起動していて、前回の fstrim（12-07 01:41）より後なので、12-10 は再起動直後の全量（131〜170 GiB）になり、20〜25 分ほどかかる。通常週は 1〜2 分
 
 `pve-1`、`pve-2`は、`pve-3`の最初の実行を確かめてから、1 台ずつ`--limit`で同じ手順で適用する。
 
