@@ -1,5 +1,5 @@
 # Renovate が GitHub Releases（rclone/rclone）を追う（renovate.json）
-rclone_version: "1.76.0"
+rclone_version: "1.76.1"
 
 # pve/data（local-lvm thin pool, 約794GiB。ceph-osd 384GiB が同居）から切るステージング兼
 # 直近1世代保持用の thin LV。pve-2 の最悪値（384 + 128 + snap 128 + 96 = 736GiB）でも pool を超えない上限
