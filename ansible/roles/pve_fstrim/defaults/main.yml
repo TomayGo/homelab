@@ -4,7 +4,8 @@ pve_fstrim_on_calendar: ""
 
 # fstrim を区間に分けて捨てるときの 1 区間の長さ（MiB、/usr/local/sbin/pve-fstrim-chunked.sh --chunk-mib）。
 # ext4 のブロックグループ 128 MiB と、thin LV の discard 上限（DISC-MAX）64 MiB のどちらの倍数でもある値（128 の倍数）にする。
-# 512 MiB は Crucial P3（QLC）への 1 回の discard を 1〜1.5 秒ほどに抑える大きさ
+# 512 MiB は Crucial P3（QLC）へ一度に出す discard の量を区切る大きさ。1 区間にかかる時間は一定ではない：
+# 2026-12-10 の pve-3 では、/ の区間が中央値 9 ms・平均 1.66 秒・最大 17.7 秒、vz-stage の区間は最大 4 ms
 pve_fstrim_chunk_mib: 512
 
 # 1 バイト以上捨てた区間の直後に休む秒数（--sleep-sec）。0 B の区間では休まない。

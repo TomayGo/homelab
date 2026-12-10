@@ -4,8 +4,8 @@
 # 区間（fstrim -o / -l）に分けて、捨てた区間のあとに休むスクリプトに差し替える。
 # 起動は fstrim.timer（fstrim.timer.d/override.conf の枠）のまま。
 # サンドボックス（PrivateDevices=no、SystemCallFilter=@system-service など）は標準のままにしてある。
-# スクリプトが使う blockdev（デバイスを read-only で開く）、findmnt、sleep、flock、fstrim は、この範囲で動くはずだが、
-# 実機のサンドボックスの中では未確認（最初の timer 実行で確かめる。止まっても service が失敗するだけで、何も捨てない）
+# スクリプトが使う blockdev（デバイスを read-only で開く）、findmnt、sleep、flock、fstrim はこの範囲で動き、
+# 2026-12-10 の pve-3 の timer 実行で実際の FITRIM まで成功した（/、/boot/efi、/var/lib/vz-stage とも status=ok）
 [Service]
 # 空の指定で、標準の ExecStart=/sbin/fstrim --listed-in ... を消す
 ExecStart=

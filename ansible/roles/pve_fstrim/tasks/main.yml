@@ -77,7 +77,8 @@
 # fstrim.service は Type=oneshot なので、実行中の ActiveState は activating。
 # systemd_service モジュールは状態を変える指定が要り、読むだけには使えないので command にする。
 # 待つ上限は 40 分（240 回 × 10 秒）。区間に分けた fstrim は、再起動直後の全量（131〜170 GiB）で 20〜25 分ほどかかる
-# （1 区間 512 MiB を約 1〜1.5 秒で捨て、捨てた区間のあとに 3 秒休む）ので、30 分では余裕が少ない
+# （2026-12-10 の pve-3 は 170.3 GiB・386 区間で 24 分 30 秒。捨てた区間のあとに 3 秒休み、1 区間の時間は
+# / で最大 17.7 秒）ので、30 分では余裕が少ない
 - name: Wait for a running fstrim.service to finish
   ansible.builtin.command: systemctl show -p ActiveState --value fstrim.service  # noqa: command-instead-of-module
   register: pve_fstrim_service_state
