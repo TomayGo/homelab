@@ -104,32 +104,49 @@ DKMS の out-of-tree ドライバを入れるとカーネル更新のたびに�
 
 ### fstrim の区間分割（2026-12-09 追加）
 
-枠を分けても、1 回の実行の中身は標準の`fstrim --listed-in /etc/fstab:/proc/self/mountinfo`のままで、各ファイルシステムを 1 回の`FITRIM`で全部捨てる。2026-12-09 14:00 の`pve-2`は、前夜（12-08 22:30）の再起動のあとで全量が対象になり、`/var/lib/vz-stage` 55.6 GiB、`/boot/efi` 1013 MiB、`/` 74.4 GiB（合計約 131 GiB）を 5 分 30 秒（14:00:00〜14:05:30）で捨てた。約 400 MB/s の discard が QLC の NVMe（Crucial P3）へ連続で入り、同じ NVMe の Ceph OSD（bluestore）と同居している。通常の週は空きが少なく、`pve-3`の 11-30 の実行は `/` 4.1 GiB、`/var/lib/vz-stage` 2.1 GiB、`/boot/efi` 1013 MiB だった。
+枠を分けても、1 回の実行の中身は標準の`fstrim --listed-in /etc/fstab:/proc/self/mountinfo`のままで、各ファイルシステムを 1 回の`FITRIM`で全部捨てる。2026-12-09 14:00 の`pve-2`は、前夜（12-08 22:30）の再起動のあとで全量が対象になり、`/var/lib/vz-stage` 55.6 GiB、`/boot/efi` 1013 MiB、`/` 74.4 GiB（合計約 131 GiB）を 5 分 30 秒（14:00:00〜14:05:30）で捨てた。このうち NVMe 本体に届いた discard は 78.2 GiB（`/var/lib/vz-stage`の分は届いていない）で、速度の最大（1 分平均）は 1.82 GB/s だった。この QLC の NVMe（Crucial P3）は Ceph OSD（bluestore）と同居している。通常の週は空きが少なく、`pve-3`の 11-30 の実行は `/` 4.1 GiB、`/var/lib/vz-stage` 2.1 GiB、`/boot/efi` 1013 MiB だった。
 
 そこで`fstrim.service`の`ExecStart=`を`/usr/local/sbin/pve-fstrim-chunked.sh`（`ansible/roles/pve_fstrim/files/`）に差し替え、`fstrim -o <offset> -l <長さ>`の区間に分けて、**実際に捨てた区間の直後だけ**休む。`fstrim.timer`（火・水・木 14:00）は変えない。
 
 | 設定（`pve_fstrim_*`の既定） | 値 | 根拠 |
 |---|---|---|
-| `pve_fstrim_chunk_mib` | 512 | ext4 のブロックグループ 128 MiB の 4 倍、thin LV（`vzdump-stage`など）の`DISC-MAX` 64 MiB の 8 倍で、区間の境界がどちらにも揃う。1 回の discard が約 1〜1.5 秒（400 MB/s で 512 MiB）に収まる。128 の倍数以外は assert で止める |
-| `pve_fstrim_sleep_sec` | 3 | 捨てた区間のあとだけ休む。`0 B`の区間は休まないので、通常週（捨てる量 4〜11 GiB。散らばり方しだいだが 8〜22 区間が目安）は 1〜2 分、再起動直後の全量（131〜170 GiB、約 260〜340 区間）は 20〜25 分ほどで終わる |
+| `pve_fstrim_chunk_mib` | 512 | ext4 のブロックグループ 128 MiB の 4 倍、thin LV（`vzdump-stage`など）の`DISC-MAX` 64 MiB の 8 倍で、区間の境界がどちらにも揃う。一度に出す discard を 1 区間分に区切る。1 区間にかかる時間は一定ではない（下の実測では`/`が最大 17.7 秒）。128 の倍数以外は assert で止める |
+| `pve_fstrim_sleep_sec` | 3 | 捨てた区間のあとだけ休む。`0 B`の区間は休まないので、通常週（捨てる量 4〜11 GiB。散らばり方しだいだが 8〜22 区間が目安）は 1〜2 分の見込み。再起動直後の全量（131〜170 GiB）は 20〜25 分ほどで、`pve-3`の実測（170.3 GiB）は 386 区間すべてに捨てる分があり 24 分 30 秒 |
 
 - 対象は、標準と同じく`/etc/fstab`に載っていて、いま rw でマウントされている`/dev/`配下のブロックデバイス上の FS（`pve-3`では`/`、`/boot/efi`、`/var/lib/vz-stage`の 3 つ。swap、`proc`、未マウントの`nofail`は外れる）。範囲の上限は`blockdev --getsize64`で読んだデバイスの大きさで、最後の区間は末尾に切り詰める。FS がデバイスより小さいときは、ext4 が 2 区間目以降に返す`EINVAL`を末尾として扱う
 - `-m`（最小の長さ）は付けない。付けると ext4 が「このブロックグループは捨て済み」の印を残さず、2 回目以降の実行が速くならない
 - discard に対応しない FS は`--quiet-unsupported`で飛ばす。1 つのマウントポイントで失敗しても残りを続け、最後に終了コード 1 で終わる（その区間以降は、そのマウントポイントだけ諦める）。`/run/pve-fstrim-chunked.lock`で、手で動かしたときや timer と二重に走らないようにする
-- サンドボックス（`PrivateDevices=no`、`SystemCallFilter=@default @file-system @basic-io @system-service`、`MemoryDenyWriteExecute=yes`など）は標準のまま。スクリプトが使う`blockdev`、`findmnt`、`sleep`、`flock`、`fstrim`はこの範囲で動くはずだが、**実機のサンドボックスの中では未確認**（`pve-3`の root シェルでの`blockdev`、`findmnt`、`fstrim --dry-run`は確認した）。最初の実行（`pve-3`の 12-10 14:00）が、サンドボックス込みの初の実行になる。サンドボックスで止まっても、`fstrim.service`が失敗するだけで何も捨てず（journal に出る）、標準の挙動に戻すには drop-in を消す
+- サンドボックス（`PrivateDevices=no`、`SystemCallFilter=@default @file-system @basic-io @system-service`、`MemoryDenyWriteExecute=yes`など）は標準のまま。スクリプトが使う`blockdev`、`findmnt`、`sleep`、`flock`、`fstrim`はこの範囲で動く。`pve-3`の 12-10 14:00 の timer 実行で、サンドボックスの中の実際の`FITRIM`まで成功した（3 つのマウントポイントとも`status=ok`、`finish`は`failed=0`、`Result=success`、seccomp / `SIGSYS`の記録なし）。標準の挙動に戻すには drop-in を消して`daemon-reload`する
 - `Type=oneshot`の`TimeoutStartSec`は既定で無制限。ロールの待ちタスクは 40 分（240 回 × 10 秒）まで待つ
 
 journal（`journalctl -u fstrim.service -t pve-fstrim-chunked`）には、マウントポイントごとに`start`（デバイスの大きさ）、`chunk`（捨てた区間だけ。`offset_mib`、`trimmed_bytes`、`took_ms`）、`done`（FS 種別、`trimmed_bytes`、`nonzero_chunks`、`elapsed_sec`）、最後に`finish`が出る。これまで測っていなかった FS ごとの量と所要時間が、ここで追える。
 
-適用（`pve-3`から。`pve-3`の次回は 2026-12-10 14:00）。`daemon-reload`は動いている service に効かず、timer の次回も変わらないので、適用がその場で fstrim を起こすことはない。
+#### 実測（2026-12-10 `pve-3`、分割版の初回）
 
-1. `bastion`で`git pull`し、`cd /opt/homelab/ansible && ansible-playbook playbooks/pve.yml --tags pve_fstrim --limit pve-3 --check --diff`で、変わるのが`pve-fstrim-chunked.sh`と`fstrim.service.d/override.conf`だけなのを確かめる
+14:00:02〜14:24:32（24 分 30 秒）で、170.3 GiB を 386 / 386 区間に分けて捨て、`finish targets=3 failed=0`だった。12-09 00:22 の再起動のあとで全量が対象。
+
+| マウントポイント | 報告された量 | 区間 | 所要 | 1 区間の最大 / 中央値 |
+|---|---|---|---|---|
+| `/` | 75.4 GiB | 192 | 892 秒 | 17.7 秒 / 9 ms（平均 1.66 秒） |
+| `/boot/efi` | 0.99 GiB | 2 | 3 秒 | 15 ms（最大） |
+| `/var/lib/vz-stage` | 93.9 GiB | 192 | 574 秒 | 4 ms / 3 ms |
+
+- NVMe 本体に届いた discard は 77.2 GiB（`/`と`/boot/efi`の分）で、12-09 の`pve-2`（78.2 GiB）とほぼ同じ。速度の最大（1 分平均）は 173 MB/s（12-09 は 1.82 GB/s）
+- `/`の遅さは量に比例しない。1 秒以上かかった 37 区間は、合計 2.9 GiB に 314 秒かかった。空き領域が細かく分かれた区間で小さな discard が直列に出ていると推測している（未確認）
+- etcd の p99 の最大（`cp-1` / `cp-2` / `cp-3`）：WAL fsync は 0.72 / 0.62 / 1.09 秒（12-09 は 1.37 / 1.65 / 0.99 秒）、backend commit は 0.77 / 1.01 / 0.51 秒（12-09 は 2.48 / 1.18 / 4.79 秒）
+- 再起動、リーダー交代、NotReady、firing のアラートは 0
+- **影響がなくなったわけではない。** 開始直後に WAL fsync が 1 秒を超え、`etcdHighCommitDurations`（0.25 秒超が 10 分）が 3 台で pending になった。0.25 秒を超えていた時間は 12-09 より長く、`cp-2`は短い切れ目がなければ発火の条件に近かった
+- etcd のリーダーがいるホストを trim した場合は、まだ測っていない（今回のリーダーは`pve-2`上の`cp-2`）
+
+適用状況：`pve-3`は 2026-12-09、`pve-1`と`pve-2`は上の実測を確かめた 2026-12-10 に適用し、3 台とも分割版になった。`pve-1`（12-15）と`pve-2`（12-16）の分割版での実行は、この追記の時点ではまだ。
+
+適用手順（再適用やノードの入れ直しのときも、1 台ずつ`--limit`で）。`daemon-reload`は動いている service に効かず、timer の枠を変えない適用では次回も変わらないので、適用がその場で fstrim を起こすことはない。
+
+1. `bastion`で`git pull`し、`cd /opt/homelab/ansible && ansible-playbook playbooks/pve.yml --tags pve_fstrim --limit pve-X --check --diff`で差分を確かめる（未導入のノードなら、`pve-fstrim-chunked.sh`、`fstrim.service.d/`とその`override.conf`だけが増える）
 2. `--check --diff`を外して適用する
-3. `pve-3`で`systemd-analyze verify fstrim.service`に`fstrim.service`のエラーが出ないこと（無関係な警告は出ることがある）、`systemctl cat fstrim.service`の末尾に drop-in の`ExecStart=`が入っていること、`systemctl list-timers fstrim.timer`の次回が木曜 14:00 のままなことを確かめる
+3. そのノードで`systemd-analyze verify fstrim.service`に`fstrim.service`のエラーが出ないこと（無関係な警告は出ることがある）、`systemctl cat fstrim.service`の末尾に drop-in の`ExecStart=`が入っていること、`systemctl list-timers fstrim.timer`の次回が上の表の曜日のままなことを確かめる
 4. `/usr/local/sbin/pve-fstrim-chunked.sh --dry-run`（何も捨てない。root シェルで動かすので、サンドボックスの確認にはならない）で、3 つのマウントポイントが区間に分かれて回ることを確かめる。実際に捨てるのは、次の 14:00 の timer に任せる
-5. 実行後は`journalctl -u fstrim.service -t pve-fstrim-chunked --since today`で、`finish`の`failed=0`と、マウントポイントごとの`elapsed_sec`を確かめる。`pve-3`は 12-09 00:22 に再起動していて、前回の fstrim（12-07 01:41）より後なので、12-10 は再起動直後の全量（131〜170 GiB）になり、20〜25 分ほどかかる。通常週は 1〜2 分
-
-`pve-1`、`pve-2`は、`pve-3`の最初の実行を確かめてから、1 台ずつ`--limit`で同じ手順で適用する。
+5. 実行後は`journalctl -u fstrim.service -t pve-fstrim-chunked --since today`で、`finish`の`failed=0`と、マウントポイントごとの`elapsed_sec`を確かめる
 
 ## thunderbolt-net のパディング（2026-12-08 追加）
 
