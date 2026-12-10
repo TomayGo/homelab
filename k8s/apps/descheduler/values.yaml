@@ -3,26 +3,20 @@
 # ステートレスな Pod だけを LowNodeUtilization で動かして、最大ノードの逼迫を解く。3 ノード均等にはならない（PVC 付きは動かさない）。
 # 動作が変わる設定の理由は、下のコメントと renovate.json の descheduler の項目にある
 #
-# Phase 1b（本番化）。退避は実際に行う。最初は退避数を 1 回 1 Pod に絞っている（下の maxNoOfPodsToEvictTotal）。
-# 最初の本番実行は、Job のログ（gate: open / Node has been classified / 退避した Pod）で、
+# 通常運用。退避は実際に行う。設定を変えたあとや偏りが直らないときは、Job のログ
+# （gate: open / Node has been classified / 退避した Pod）で、偏りの判定と、
 # PVC 付き・Job・Alertmanager・除外 namespace の Pod が退避されていないことを確かめる
 
 kind: CronJob
 
-# 30 分ごと。次の 2 つの時間帯は起動しない。
-#   00:00〜01:59 JST: 月曜の PVE の fstrim の窓との干渉を避けるための暫定の除外。5 フィールドの cron では「月曜だけ」を
-#                     1 行で書けないので、毎日除外する。PVE の fstrim.timer を分散させたら、0-2,5-23 に戻すことを検討する
-#   03:00〜04:59 JST: 日次の PVC バックアップの窓（pvc-backup の schedule は 03:10〜03:58）
-# 注意: この除外は起動時刻にしか効かない。前日の夜に起動してゲートで待っている Job は、00:00〜01:59 に開くことがある
-# （日曜 23:30 起動の分は、月曜の fstrim の窓へ持ち越すことがある）。
-# maxNoOfPodsToEvictTotal を 10 に戻すときに、PVE の fstrim.timer の分散とあわせて、この持ち越しを見直す
+# 30 分ごと。03:00〜04:59 JST は、日次の PVC バックアップの窓（pvc-backup の schedule は 03:10〜03:58）なので起動しない。
 # timeZone を Asia/Tokyo にして JST のまま書く（pvc-backup の CronJob と同じ）
-schedule: "*/30 2,5-23 * * *"
+schedule: "*/30 0-2,5-23 * * *"
 timeZone: Asia/Tokyo
 startingDeadlineSeconds: 300
-# Loki が無いので、ログは Job の Pod と一緒に消える。本番化の直後は、最初の本番実行のログを後から確かめられるように、
-# 成功した Job を 48 件残す（約 1 日分。ttlSecondsAfterFinished の 24 時間でも消える）。
-# maxNoOfPodsToEvictTotal を 10 に引き上げるときに、3 へ戻す
+# Loki が無いので、ログは Job の Pod と一緒に消える。CronJob のプロセス終了が先のため、Descheduled の Event も残らない
+# （2026-12-08〜10 に実機で確認）。何を退避したかを後から追えるように、約 1 日分のログとして成功した Job を 48 件残す
+# （ttlSecondsAfterFinished の 24 時間でも消える）
 successfulJobsHistoryLimit: 48
 failedJobsHistoryLimit: 3
 ttlSecondsAfterFinished: 86400
@@ -58,14 +52,13 @@ cmdOptions:
 # RemovePodsViolatingTopologySpreadConstraint は TSC が無く LowNodeUtilization と引っ張り合う、
 # InterPodAntiAffinity / NodeAffinity / NodeTaints は違反が起きる構成ではない、TooManyRestarts は今回の範囲外
 deschedulerPolicy:
-  # 1 回の実行での退避数の上限。設計値は 1 ノード 6 / 合計 10 で、この値なら 12/06 の実配置は 2 回の実行で収束する試算。
-  # 本番化の直後は合計を 1 に絞る。2026-12-06〜07 のようにノードの Ready が再起動なしで何度も遷移する状態が再発して、
-  # 判定がずれても、1 回で動くのが 1 Pod で済むようにするため。最初の本番実行を目で確かめたら、合計を 10 に上げる。
-  # 1 の間は偏りの解消に時間がかかり、ローリングの直後は NodeMemoryRequestsNearFull が鳴ることがある。
-  # 上限に当たった回は、2 本目の候補に Warning の Event（EvictionFailed: total eviction limit exceeded）が付くことがある
-  # （CronJob のプロセス終了が先だと届かない場合もある）。上限に当たったかは、ログの Error evicting pod ... limit=1 の行で確かめる（想定どおり）
+  # 1 回の実行での退避数の上限。通常運用値は 1 ノード 6 / 合計 10 で、12/06 の実配置は 2 回の実行で収束する試算。
+  # 上限に当たったかは、Job のログの Error evicting pod の行のうち limit= が付くもので確かめる。合計は limit=10、
+  # ノードごとは limit=6 と node=（ソース上の形式・実機未確認）。
+  # 残りは次の回に回るので、当たること自体は想定どおり。同じメッセージは他の退避の失敗でも出る。
+  # Warning の Event（EvictionFailed）は、CronJob のプロセス終了が先だと届かないことがある
   maxNoOfPodsToEvictPerNode: 6
-  maxNoOfPodsToEvictTotal: 1
+  maxNoOfPodsToEvictTotal: 10
   # PDB で断られたときに Event を残す
   evictionFailureEventNotification: true
   profiles:
