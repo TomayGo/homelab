@@ -64,7 +64,7 @@ spec:
               mountPath: /tmp
       containers:
         - name: basic-memory
-          image: ghcr.io/basicmachines-co/basic-memory:1.0.0
+          image: ghcr.io/basicmachines-co/basic-memory:1.1.0
           command:
             - basic-memory
             - mcp
