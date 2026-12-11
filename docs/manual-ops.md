@@ -56,11 +56,25 @@ Ansible、OpenTofu、kubectl などを流す起点は、HA の踏み台VM `basti
    git clone https://github.com/TomayGo/homelab.git ~/homelab
    t3 service install
    t3 project add ~/homelab
-   systemctl --user enable --now t3-alert-poller.timer
    ```
 
    スレッドの実行モードはT3の既定の`full-access`のままにする（承認を求める設定にすると、自動起票したスレッドが承認待ちで止まる）
 5. 画面につなぐ（`t3`のシェルで）：`t3 up --connect --headless`でT3 Connectを有効にする（表示されるURLとコードで、手元の端末からサインインする）。既定はT3 Connectのみにする。LANやtailnetから直接つなぐ（Local network）必要があるときだけ、`t3 up --lan`も実行し、端末を`t3 pair`で登録する。Local networkでは`0.0.0.0:3773`で待ち受け、LANとtailnetのどこからでもポートに届く（守りはペアリングコードだけ）ので、`--lan`を使うなら、nftablesなどで接続元を絞ることを推奨する（このRepoには、bastion向けの設定はまだない）。有効になっている接続方法は`t3 status`で確かめる。`tailscale serve`は要らない。`t3 up`は`t3code.service`を再起動して実行中のターンを止めることがあるので、あとから設定を変えるときは、実行中のスレッドがないことを確かめる
+6. 下の「claude.aiのコネクタの確認」の3つをすべて満たしてから、`t3`のシェルでポーラーのtimerを有効にする。既定は`t3_alert_triage_dry_run: false`なので、有効にすると、そのとき発報中のグループが起票される。確認より先に有効にしない
+
+   ```sh
+   systemctl --user enable --now t3-alert-poller.timer
+   ```
+
+#### claude.aiのコネクタの確認
+
+claude.aiのコネクタ（Gmail、Driveなど）は、`claude`のログインについてくる。`t3`では`ENABLE_CLAUDEAI_MCP_SERVERS=false`で切っている（`~/.claude/settings.json`と`t3code-10-triage.conf`の2か所）。**`t3-alert-poller.timer`を有効にする前と、この2か所を変えた後は、反映と`t3code.service`の再起動を済ませて、次の3つをすべて確かめる（必須）**。
+
+1. `settings.json`の側：`t3`のシェルで`cd ~/homelab && claude mcp list`を実行し、`ai-memory`があって、`claude.ai`で始まる行がないこと
+2. unitの環境変数：`root`で`systemctl --user -M t3@ show t3code.service -p Environment`を実行し、`ENABLE_CLAUDEAI_MCP_SERVERS=false`があること（表示されるのは読み込んだunitの設定で、動いているプロセスに効くのは再起動の後）
+3. `t3code.service`の側（自動起票と同じ経路）：T3の画面で手動のスレッドを起こし、使えるMCPサーバーとツールの名前を一覧させて、claude.aiのコネクタ（`mcp__claude_ai_…`）がないこと
+
+1つでも満たさない間は、timerを有効にしない（有効にしてあれば、`root`で`systemctl --user -M t3@ disable --now t3-alert-poller.timer`を実行して止める）。
 
 #### 段階の切り替え
 
@@ -76,18 +90,10 @@ runuser -u t3 -- git -C /home/t3/homelab pull --ff-only
 
 `files/t3code-10-triage.conf`を変えたときは、playbookは`daemon-reload`までしかしない。実行中のスレッドがないことを確かめて、`systemctl --user -M t3@ restart t3code.service`で反映する。
 
-claude.aiのコネクタ（Gmail、Driveなど）は、`claude`のログインについてくる。`t3`では`ENABLE_CLAUDEAI_MCP_SERVERS=false`で切っている（`~/.claude/settings.json`と`t3code-10-triage.conf`の2か所）。**`t3_alert_triage_dry_run: false`に切り替える前に、反映と`t3code.service`の再起動を済ませて、次の3つをすべて確かめる（必須）**。
+段階は次の順に上げる。既定はStage 0/1（Phase 1。`dry_run: false`、`stage2_enabled: false`）。
 
-1. `settings.json`の側：`t3`のシェルで`cd ~/homelab && claude mcp list`を実行し、`ai-memory`があって、`claude.ai`で始まる行がないこと
-2. unitの環境変数：`root`で`systemctl --user -M t3@ show t3code.service -p Environment`を実行し、`ENABLE_CLAUDEAI_MCP_SERVERS=false`があること（表示されるのは読み込んだunitの設定で、動いているプロセスに効くのは再起動の後）
-3. `t3code.service`の側（自動起票と同じ経路）：T3の画面で手動のスレッドを起こし、使えるMCPサーバーとツールの名前を一覧させて、claude.aiのコネクタ（`mcp__claude_ai_…`）がないこと
-
-1つでも満たさない間は、`dry_run: false`にしない。
-
-段階は次の順に上げる。
-
-1. **Dry-Run**（既定。`t3_alert_triage_dry_run: true`）：起票せず、`DRY-RUN would start: …`（まとめたときは`DRY-RUN would start batch: … pooled_groups=N: …`）をログに出す。プール窓で待っている間は`pooling: …`。1時間に3本、24時間に8本の上限はDry-Runでも数える（超えた分は`rate limited: …`）。数日か、次の`pvectl`の保守まで見て、グルーピングと保留の判定を確かめる
-2. **Stage 0/1**：`t3_alert_triage_dry_run: false`（上のコネクタの確認が済んでから）。読み取り調査と自動`settle`まで。`gh`にトークンを入れなければ、pushはできない。Dry-Runの記録は引き継がないので、切り替えた直後に、そのとき発報中のグループが起票される（同時1本、1時間に3本、24時間に8本まで）。残したくない発報は、先に片付けるかSilenceする
+1. **Dry-Run**（`t3_alert_triage_dry_run: true`）：起票せず、`DRY-RUN would start: …`（まとめたときは`DRY-RUN would start batch: … pooled_groups=N: …`）をログに出す。プール窓で待っている間は`pooling: …`。1時間に3本、24時間に8本の上限はDry-Runでも数える（超えた分は`rate limited: …`）。数日か、次の`pvectl`の保守まで見て、グルーピングと保留の判定を確かめる。判定を確かめ直すときは、PRで`true`に戻す
+2. **Stage 0/1**（既定）：`t3_alert_triage_dry_run: false`（上のコネクタの確認が済んでから）。読み取り調査と自動`settle`まで。`gh`にトークンを入れなければ、pushはできない。Dry-Runの記録は引き継がないので、切り替えた直後に、そのとき発報中のグループが起票される（同時1本、1時間に3本、24時間に8本まで）。残したくない発報は、先に片付けるかSilenceする
 3. **Stage 2**：次の2つを済ませてから、`t3_alert_triage_stage2_enabled: true`
    - GitHubのruleset `protect-main`を、「PR必須、承認0件、bypassなし」にする（下の「`protect-main`の設定」）。下のトークンは持ち主本人として動くので、bypass listに持ち主や管理者ロールを入れると、トークンのpushも通るおそれがある。承認は0件なので、トークンで自分のPRをマージできる（マージの禁止は指示だけで守っている）
    - `TomayGo/homelab`だけを対象にしたFine-grained PAT（`Contents`と`Pull requests`がRead and write、`Metadata`がRead。`Workflows`は付けない）を発行し、`t3`のシェルで登録する
