@@ -16,10 +16,11 @@ Ansible、OpenTofu、kubectl などを流す起点は、HA の踏み台VM `basti
 
 ### 自動アラートトリアージ（t3_alert_triage）
 
-非特権ユーザー`t3`の60秒周期のポーラー（`/home/t3/alert-triage/poller.py`）がAlertmanagerを読み、発報グループごとにT3 Codeのスレッドを起こす。Alertmanagerの設定とDiscordへの通知は変えていないので、これが止まっても通知は届く。
+非特権ユーザー`t3`の60秒周期のポーラー（`/home/t3/alert-triage/poller.py`）がAlertmanagerを読み、発報グループをまとめてT3 Codeのスレッドを起こす。Alertmanagerの設定とDiscordへの通知は変えていないので、これが止まっても通知は届く。
 
 - 保留（起票も追記もしない。アラートは捨てないので、明けた時点で発報中なら起票される）：`createdBy`が`pvectl`のSilenceがある間と、すべて消えてから15分。手動停止のSilence（下）がある間
-- 上限：同時に1本、1時間に3本、24時間に8本
+- まとめ起票：起票待ちで最も古いアラートの初回観測から5分（`t3_alert_triage_pool_window_seconds`、`0`で待たない）たつと、実行の枠と上限に空きがあれば、起票待ちのグループを最大5つ（`t3_alert_triage_max_batch_groups`）、アラート合計30件（`t3_alert_triage_max_batch_alerts`）まで1本にする。実行中や上限で待っている間に増えたグループは、次の1本にまとまる。未起票のcriticalがあるときは5分を待たない。5分以内に解消したwarningは起票されないことがある
+- 上限：同時に1本、1時間に3本、24時間に8本（まとめた起票も1本。追記は1スレッドで2回まで。使い切った後に新しいアラートが加わると、スレッドには送らず、ログに`send limit reached …`を出す）
 - 状態は`/home/t3/.local/state/t3-alert-poller/state.json`、ログは`journalctl _SYSTEMD_USER_UNIT=t3-alert-poller.service`、メトリクスは`t3_alert_poller_*`（このメトリクスを見るアラートルールは、まだない）
 
 #### 初回セットアップ（bastionで。再作成した後も同じ）
@@ -85,7 +86,7 @@ claude.aiのコネクタ（Gmail、Driveなど）は、`claude`のログイン�
 
 段階は次の順に上げる。
 
-1. **Dry-Run**（既定。`t3_alert_triage_dry_run: true`）：起票せず、`DRY-RUN would start: …`をログに出す。1時間に3本、24時間に8本の上限はDry-Runでも数える（超えた分は`rate limited: …`）。数日か、次の`pvectl`の保守まで見て、グルーピングと保留の判定を確かめる
+1. **Dry-Run**（既定。`t3_alert_triage_dry_run: true`）：起票せず、`DRY-RUN would start: …`（まとめたときは`DRY-RUN would start batch: … pooled_groups=N: …`）をログに出す。プール窓で待っている間は`pooling: …`。1時間に3本、24時間に8本の上限はDry-Runでも数える（超えた分は`rate limited: …`）。数日か、次の`pvectl`の保守まで見て、グルーピングと保留の判定を確かめる
 2. **Stage 0/1**：`t3_alert_triage_dry_run: false`（上のコネクタの確認が済んでから）。読み取り調査と自動`settle`まで。`gh`にトークンを入れなければ、pushはできない。Dry-Runの記録は引き継がないので、切り替えた直後に、そのとき発報中のグループが起票される（同時1本、1時間に3本、24時間に8本まで）。残したくない発報は、先に片付けるかSilenceする
 3. **Stage 2**：次の2つを済ませてから、`t3_alert_triage_stage2_enabled: true`
    - GitHubのruleset `protect-main`を、「PR必須、承認0件、bypassなし」にする（下の「`protect-main`の設定」）。下のトークンは持ち主本人として動くので、bypass listに持ち主や管理者ロールを入れると、トークンのpushも通るおそれがある。承認は0件なので、トークンで自分のPRをマージできる（マージの禁止は指示だけで守っている）

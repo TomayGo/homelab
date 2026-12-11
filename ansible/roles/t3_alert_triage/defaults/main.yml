@@ -14,6 +14,13 @@ t3_alert_triage_max_per_day: 8
 # 解消してからこの時間は、同じグループを起票し直さない
 t3_alert_triage_resolved_dedupe_seconds: 1800
 t3_alert_triage_max_sends_per_incident: 2
+# 起票待ちのグループを貯めて、まとめて 1 本にする。起票待ちで最も古いアラートの初回観測から、この時間がたつと起票する（0 で待たない）。
+# 未処理の critical があるときは待たない（1〜2 分で解消する critical を落とさない）
+t3_alert_triage_pool_window_seconds: 300
+# 1 本にまとめるグループ数の上限（1 で 1 グループ 1 本）と、アラート数の合計の上限（グループは分割しない）。
+# 上の上限と追記の回数は、まとめた起票を 1 本と数える
+t3_alert_triage_max_batch_groups: 5
+t3_alert_triage_max_batch_alerts: 30
 
 t3_alert_triage_provider: "claudeAgent"
 t3_alert_triage_model: "claude-sonnet-5-5"
