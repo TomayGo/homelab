@@ -24,8 +24,8 @@ Ansible、OpenTofu、kubectl などを流す起点は、HA の踏み台VM `basti
 
 #### 初回セットアップ（bastionで。再作成した後も同じ）
 
-1. RAMを4GiBにする：`cd /opt/homelab/ansible && ansible-playbook playbooks/guests.yml --check --diff`で差分（`memory`）を確かめて本適用し、PVEノードで`qm reboot 110`を実行する（再起動するまで反映されない）。起動したら、そのノードで`qm pending 110`を実行して、`cur memory: 4096`で保留中の変更（`new memory`）がないことを確かめる
-2. `ansible-playbook playbooks/bastion.yml -c local --check --diff`で確かめて本適用する
+1. RAMを4GiBにする：`cd /opt/homelab && git pull --ff-only && cd ansible && ansible-playbook playbooks/guests.yml --check --diff`で差分（`memory`）を確かめて本適用する。再起動するまで反映されないので、PVEノードで`ha-manager status | grep vm:110`を実行して`bastion`が動いているノードを確かめ、そのノードで`qm reboot 110`を実行する。起動したら、そのノードで`qm pending 110`を実行して、`cur memory: 4096`で保留中の変更（`new memory`）がないことを確かめる
+2. bastionに入り直し、`cd /opt/homelab/ansible`してから`ansible-playbook playbooks/bastion.yml -c local --check --diff`で確かめて本適用する
 3. 資格情報を置く（`root`で。Repoには入れない。vzdumpのアーカイブには入る）
 
    ```sh
@@ -36,7 +36,15 @@ Ansible、OpenTofu、kubectl などを流す起点は、HA の踏み台VM `basti
    runuser -u t3 -- ssh-keygen -t ed25519 -N '' -C t3@bastion -f /home/t3/.ssh/id_ed25519
    ```
 
-   公開鍵（`/home/t3/.ssh/id_ed25519.pub`）を、PVEノードの`/etc/pve/priv/authorized_keys`と、sdrの`/root/.ssh/authorized_keys`に足す
+   公開鍵（`/home/t3/.ssh/id_ed25519.pub`）を、PVEの`/etc/pve/priv/authorized_keys`（クラスタで共有なので、1ノードで足せばよい）と、sdrの`/root/.ssh/authorized_keys`に足す。`root`のまま続ける（同じ行があれば足さない）
+
+   ```sh
+   K=$(cat /home/t3/.ssh/id_ed25519.pub)
+   ssh root@pve-1 "grep -qxF '$K' /etc/pve/priv/authorized_keys || echo '$K' >> /etc/pve/priv/authorized_keys"
+   ssh root@sdr "grep -qxF '$K' /root/.ssh/authorized_keys || echo '$K' >> /root/.ssh/authorized_keys"
+   ```
+
+   `pve-1`が落ちていれば、`pve-2`か`pve-3`で実行する。bastionの`root`から入れないとき（再作成の直後など）は、`.pub`の1行を相手側で直接足す（PVEに`root`の鍵を登録する手順は`docs/recovery.md`の「bastionの再作成」）。鍵を作り直したときは、古い`t3@bastion`の行を消す
 4. `machinectl shell t3@`で`t3`のシェルに入り、次を行う
 
    ```sh
@@ -51,16 +59,34 @@ Ansible、OpenTofu、kubectl などを流す起点は、HA の踏み台VM `basti
    ```
 
    スレッドの実行モードはT3の既定の`full-access`のままにする（承認を求める設定にすると、自動起票したスレッドが承認待ちで止まる）
-5. 画面をtailnetに公開する（`root`で）：`tailscale serve --bg http://127.0.0.1:3773`（ポートは`t3`のシェルの`t3 status`で確かめる）。端末の登録は、`t3`のシェルで`t3 pair`。T3 Connectと`--lan`は使わない
+5. 画面につなぐ（`t3`のシェルで）：`t3 up --connect --headless`でT3 Connectを有効にする（表示されるURLとコードで、手元の端末からサインインする）。既定はT3 Connectのみにする。LANやtailnetから直接つなぐ（Local network）必要があるときだけ、`t3 up --lan`も実行し、端末を`t3 pair`で登録する。Local networkでは`0.0.0.0:3773`で待ち受け、LANとtailnetのどこからでもポートに届く（守りはペアリングコードだけ）ので、`--lan`を使うなら、nftablesなどで接続元を絞ることを推奨する（このRepoには、bastion向けの設定はまだない）。有効になっている接続方法は`t3 status`で確かめる。`tailscale serve`は要らない。`t3 up`は`t3code.service`を再起動して実行中のターンを止めることがあるので、あとから設定を変えるときは、実行中のスレッドがないことを確かめる
 
 #### 段階の切り替え
 
-値は`ansible/roles/t3_alert_triage/defaults/main.yml`をPRで書き換えて、`ansible-playbook playbooks/bastion.yml -c local --tags t3_alert_triage`で反映する（次の周期から効く）。
+値は`ansible/roles/t3_alert_triage/defaults/main.yml`をPRで書き換え、マージしたらbastion（`root`）で反映する（次の周期から効く）。ロールのほかの変更を反映するときも同じ。
+
+```sh
+cd /opt/homelab && git pull --ff-only && cd /opt/homelab/ansible
+ansible-playbook playbooks/bastion.yml -c local --tags t3_alert_triage --check --diff   # 差分を確かめる
+ansible-playbook playbooks/bastion.yml -c local --tags t3_alert_triage
+# T3 のプロジェクトにしている /home/t3/homelab も main に合わせる
+runuser -u t3 -- git -C /home/t3/homelab pull --ff-only
+```
 
 `files/t3code-10-triage.conf`を変えたときは、playbookは`daemon-reload`までしかしない。実行中のスレッドがないことを確かめて、`systemctl --user -M t3@ restart t3code.service`で反映する。
 
-1. **Dry-Run**（既定。`t3_alert_triage_dry_run: true`）：起票せず、`DRY-RUN would start: …`をログに出す。数日か、次の`pvectl`の保守まで見て、グルーピングと保留の判定を確かめる
-2. **Stage 0/1**：`t3_alert_triage_dry_run: false`。読み取り調査と自動`settle`まで。`gh`にトークンを入れなければ、pushはできない。Dry-Runの記録は引き継がないので、切り替えた直後に、そのとき発報中のグループが起票される（同時1本、1時間に3本まで）。残したくない発報は、先に片付けるかSilenceする
+claude.aiのコネクタ（Gmail、Driveなど）は、`claude`のログインについてくる。`t3`では`ENABLE_CLAUDEAI_MCP_SERVERS=false`で切っている（`~/.claude/settings.json`と`t3code-10-triage.conf`の2か所）。**`t3_alert_triage_dry_run: false`に切り替える前に、反映と`t3code.service`の再起動を済ませて、次の3つをすべて確かめる（必須）**。
+
+1. `settings.json`の側：`t3`のシェルで`cd ~/homelab && claude mcp list`を実行し、`ai-memory`があって、`claude.ai`で始まる行がないこと
+2. unitの環境変数：`root`で`systemctl --user -M t3@ show t3code.service -p Environment`を実行し、`ENABLE_CLAUDEAI_MCP_SERVERS=false`があること（表示されるのは読み込んだunitの設定で、動いているプロセスに効くのは再起動の後）
+3. `t3code.service`の側（自動起票と同じ経路）：T3の画面で手動のスレッドを起こし、使えるMCPサーバーとツールの名前を一覧させて、claude.aiのコネクタ（`mcp__claude_ai_…`）がないこと
+
+1つでも満たさない間は、`dry_run: false`にしない。
+
+段階は次の順に上げる。
+
+1. **Dry-Run**（既定。`t3_alert_triage_dry_run: true`）：起票せず、`DRY-RUN would start: …`をログに出す。1時間に3本、24時間に8本の上限はDry-Runでも数える（超えた分は`rate limited: …`）。数日か、次の`pvectl`の保守まで見て、グルーピングと保留の判定を確かめる
+2. **Stage 0/1**：`t3_alert_triage_dry_run: false`（上のコネクタの確認が済んでから）。読み取り調査と自動`settle`まで。`gh`にトークンを入れなければ、pushはできない。Dry-Runの記録は引き継がないので、切り替えた直後に、そのとき発報中のグループが起票される（同時1本、1時間に3本、24時間に8本まで）。残したくない発報は、先に片付けるかSilenceする
 3. **Stage 2**：次の2つを済ませてから、`t3_alert_triage_stage2_enabled: true`
    - GitHubのruleset `protect-main`を、「PR必須、承認0件、bypassなし」にする（下の「`protect-main`の設定」）。下のトークンは持ち主本人として動くので、bypass listに持ち主や管理者ロールを入れると、トークンのpushも通るおそれがある。承認は0件なので、トークンで自分のPRをマージできる（マージの禁止は指示だけで守っている）
    - `TomayGo/homelab`だけを対象にしたFine-grained PAT（`Contents`と`Pull requests`がRead and write、`Metadata`がRead。`Workflows`は付けない）を発行し、`t3`のシェルで登録する
@@ -126,7 +152,7 @@ systemctl --user -M t3@ stop t3code.service app-t3code-agents.slice
 
 撤去するときは、timerと`t3code.service`を止めたうえで、次を行う。クラスタ側の切り戻しはない。
 
-- `tailscale serve reset`
+- `t3`のシェルで`t3 connect logout`（T3 Connectを無効にして、保存した認可を消す。Local networkの待ち受けは`t3code.service`を止めれば閉じる。サービスを止めずにLANの待ち受けだけ閉じるときは、`t3 up --no-lan`。反映のために`t3code.service`が再起動することがあるので、実行中のスレッドがないことを確かめる）。`tailscale serve`を設定していた場合だけ、`root`で`tailscale serve reset`
 - `playbooks/bastion.yml`からロール`t3_alert_triage`と、`node_exporter`のtextfileの指定を外すPR
 - `/var/lib/node_exporter/textfile_collector/t3_alert_poller.prom`の削除
 - PATのrevoke、PVEとsdrの`authorized_keys`から`t3@bastion`の行の削除

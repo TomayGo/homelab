@@ -220,11 +220,12 @@
         group: "{{ t3_alert_triage_user }}"
         mode: "0644"
 
-    # claude の自動更新が ~/.local/bin に新しい版を入れて、固定版を隠さないようにする。このファイルは毎回上書きする
+    # claude の自動更新が ~/.local/bin に新しい版を入れて、固定版を隠さないようにする。このファイルは毎回上書きする。
+    # claude.ai のコネクタ（Gmail、Drive など）はログインについてくるので、エージェントに持たせないように切る
     - name: Settings of claude
       ansible.builtin.copy:
         content: |
-          {"env": {"DISABLE_AUTOUPDATER": "1"}}
+          {"env": {"DISABLE_AUTOUPDATER": "1", "ENABLE_CLAUDEAI_MCP_SERVERS": "false"}}
         dest: "{{ t3_alert_triage_home }}/.claude/settings.json"
         owner: root
         group: "{{ t3_alert_triage_user }}"
