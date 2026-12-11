@@ -1,9 +1,9 @@
 # bastion の自動アラートトリアージ（docs/manual-ops.md の「自動アラートトリアージ」）
-# 段階の切り替えは、この 2 つを PR で書き換えて bastion.yml を流す（-e は次の実行で戻る）
+# 段階の切り替えは、この 2 つを PR で書き換えて bastion.yml を流す（-e は次の実行で戻る）。既定は Phase 1
 #   Phase 0: dry_run true（起票せず、判定をログと .prom に出すだけ）
 #   Phase 1: dry_run false（調査まで）
 #   Phase 2: stage2_enabled true（修正 PR の作成まで）
-t3_alert_triage_dry_run: true
+t3_alert_triage_dry_run: false
 t3_alert_triage_stage2_enabled: false
 
 # pvectl の Silence がすべて消えてから、起票を保留する時間。余波のアラートはエージェントの Stage 0 で閉じる

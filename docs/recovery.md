@@ -62,7 +62,7 @@ less bastion-bootstrap.sh
 bash bastion-bootstrap.sh            # apt で ansible-core と git → /opt/homelab に clone → playbooks/bastion.yml を -c local で実行
 ```
 
-- 続けて、手で行うこと：`tailscale up`、age鍵と`tofu-state-passphrase`の配置（`docs/manual-ops.md`の「運用の起点」）。自動アラートトリアージの資格情報とtimerも手で戻す（同「自動アラートトリアージ」）。そのあとHAに戻す：`cd /opt/homelab/ansible && ansible-playbook playbooks/ha.yml`（`vm:110`とrule `bastion-prefer-pve-2`）と`playbooks/guests.yml --check --diff`（VM 110の設定の差）
+- 続けて、手で行うこと：`tailscale up`、age鍵と`tofu-state-passphrase`の配置（`docs/manual-ops.md`の「運用の起点」）。自動アラートトリアージの資格情報とtimerも手で戻す（同「自動アラートトリアージ」。timerはclaude.aiのコネクタの確認の後で有効にする）。そのあとHAに戻す：`cd /opt/homelab/ansible && ansible-playbook playbooks/ha.yml`（`vm:110`とrule `bastion-prefer-pve-2`）と`playbooks/guests.yml --check --diff`（VM 110の設定の差）
 - pvectl（bastionから動かす）は、bootstrapが`-e pvectl_offcluster_sync=false`で流すので、バイナリと`/etc/pvectl/offcluster.yaml`だけが入る。再作成直後は、bastionの鍵が3ノードの`authorized_keys`になく、ホスト鍵も未確認で、PVEへ`ssh`できないため。CAとホスト鍵の写しがない間、`pvectl`は起動時の確認（`CheckFiles`）で、`pve_ca`と`ssh_known_hosts`が読めない、またはノードの行が足りないことを理由に断る（安全側）。PVEノードで動かす`pvectl`は影響を受けない。続けて次を行う
   1. bastionの新しいrootの公開鍵（`/root/.ssh/id_ed25519.pub`。なければ`ssh-keygen -t ed25519`で作る）を、PVEノードの`/etc/pve/priv/authorized_keys`（クラスタで共有）に登録する。鍵が変わったときは、旧bastionの公開鍵の行も同じファイルから外す（`ssh-keygen -lf /etc/pve/priv/authorized_keys`で各行の指紋を表示して旧鍵の行を確かめ、その行だけを編集して消す。vzdumpから戻して鍵が同じなら、外さない）
   2. bastionから`ssh root@192.168.1.79`（`.80`、`.81`も）で入り、ホスト鍵の指紋を人が確かめて`~/.ssh/known_hosts`に入れる
