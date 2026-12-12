@@ -5,9 +5,11 @@ dex:
 
 configs:
   params:
-    # TLS は終端しない。tailnet 経由（manifests/service-tailnet.yaml）で http のみ
+    # Argo CD 自身は TLS を終端せず http で待ち受ける（HTTPS は tailnet の Tailscale Ingress 側で終端する）
     server.insecure: true
   cm:
+    # UI の公開 URL（tailnet のホスト名 argocd.ayu-mamba.ts.net）
+    url: https://argocd.ayu-mamba.ts.net
     # KSOPS（kustomize の exec プラグイン）を使うため
     kustomize.buildOptions: "--enable-alpha-plugins --enable-exec"
 
