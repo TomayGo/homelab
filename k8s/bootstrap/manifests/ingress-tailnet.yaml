@@ -1,0 +1,19 @@
+# Argo CD の UI を tailnet に https で公開（https://argocd.ayu-mamba.ts.net）
+# Tailscale の L7 Ingress（ProxyGroup なしの単独プロキシ）が ts.net の証明書で TLS を終端し、argocd-server へ http で渡す
+# argocd-server は server.insecure: true で http（80）を待ち受ける（values.yaml）
+# 旧 Service（tailscale.com/expose）と同時には置けない。同じホスト名で衝突し argocd-1 になる
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: argocd-tailnet
+  namespace: argocd
+spec:
+  ingressClassName: tailscale
+  defaultBackend:
+    service:
+      name: argocd-server
+      port:
+        number: 80
+  tls:
+    - hosts:
+        - argocd

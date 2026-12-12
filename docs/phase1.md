@@ -3,7 +3,7 @@
 ## 構成
 
 - Argo CD：chart `argo/argo-cd` 10.10.1（v3.5.4）。初回は`k8s/bootstrap/values.yaml`で`helm install`した。以後はApplication `argocd`で自己管理する
-- UI：http://argocd.ayu-mamba.ts.net （tailnetのみ、TLSなし）
+- UI：https://argocd.ayu-mamba.ts.net （tailnetのみ。`k8s/bootstrap/manifests/ingress-tailnet.yaml`のTailscale Ingress（ProxyGroupなし）がTLSを終端し、`argocd-server`へhttp（80）で渡す。`server.insecure: true`）
 - KSOPS：v4.5.1。repo-serverのinitContainerで`ksops install /custom-tools`を実行し、ksopsだけを追加する（kustomizeはArgo CD同梱のものを使う）。age鍵はSecret `argocd/sops-age`
 - app-of-apps：ルートは`k8s/bootstrap/root.yaml`。子は`k8s/root/*.yaml`の13個（Phase 1で11個、Phase 2でcert-managerとplugin-barman-cloudを足した）
 - 全Applicationの共通設定
