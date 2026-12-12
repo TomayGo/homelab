@@ -31,7 +31,7 @@ kubectl create namespace argocd
 kubectl -n argocd create secret generic sops-age --from-file=keys.txt=$HOME/.config/sops/age/keys.txt
 helm repo add argo https://argoproj.github.io/argo-helm
 helm install argocd argo/argo-cd -n argocd --version 10.10.1 -f k8s/bootstrap/values.yaml
-# リポジトリの認証情報（deploy key）と tailnet の Service。KSOPS が必要なので単体の kustomize と ksops を使う
+# リポジトリの認証情報（deploy key）と tailnet の Ingress（Tailscale Ingress。tailscale-operator が Argo CD の管理下で入ったあとに tailnet へ現れる）。KSOPS が必要なので単体の kustomize と ksops を使う
 kustomize build --enable-alpha-plugins --enable-exec k8s/bootstrap/manifests | kubectl apply -f -
 kubectl apply -f k8s/bootstrap/root.yaml
 ```
