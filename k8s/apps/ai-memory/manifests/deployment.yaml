@@ -31,7 +31,7 @@ spec:
           type: RuntimeDefault
       initContainers:
         - name: git-init
-          image: alpine/git:v2.54.1
+          image: alpine/git:v2.56.1
           command: ["/bin/sh", "/etc/git-config/git-init.sh"]
           env:
             - name: GIT_REPO
@@ -138,7 +138,7 @@ spec:
             - name: tmp-bm
               mountPath: /tmp
         - name: git-sync
-          image: alpine/git:v2.54.1
+          image: alpine/git:v2.56.1
           command: ["/bin/sh", "/etc/git-config/git-sync.sh"]
           env:
             - name: SYNC_INTERVAL
