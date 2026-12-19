@@ -253,12 +253,26 @@
 
     # Codex がプロジェクトの信頼設定などを書き戻すので t3 所有とし、追記を残す。
     # TOML のトップレベルのキーが他のテーブルに入らないよう、先頭に置く。
-    - name: Codex settings and ai-memory
+    - name: Codex top-level settings
       ansible.builtin.blockinfile:
         path: "{{ t3_alert_triage_home }}/.codex/config.toml"
         create: true
         insertbefore: BOF
         block: "{{ lookup('ansible.builtin.file', 'config.toml') }}"
+        owner: "{{ t3_alert_triage_user }}"
+        group: "{{ t3_alert_triage_user }}"
+        mode: "0600"
+      diff: false
+      no_log: true
+
+    # 既存のトップレベルキーを MCP テーブルに取り込まないよう末尾に置く。
+    - name: Codex ai-memory table
+      ansible.builtin.blockinfile:
+        path: "{{ t3_alert_triage_home }}/.codex/config.toml"
+        create: true
+        marker: "# {mark} ANSIBLE MANAGED BLOCK (ai-memory)"
+        insertafter: EOF
+        block: "{{ lookup('ansible.builtin.file', 'ai-memory.toml') }}"
         owner: "{{ t3_alert_triage_user }}"
         group: "{{ t3_alert_triage_user }}"
         mode: "0600"
