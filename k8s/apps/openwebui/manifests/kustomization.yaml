@@ -4,6 +4,7 @@ resources:
   - pvc-backup
   - lmstudio-egress.yaml
   - openwebui.yaml
+  - ingress-tailnet.yaml
   - strata-egress.yaml
   - llmjp-proxy
 generators:

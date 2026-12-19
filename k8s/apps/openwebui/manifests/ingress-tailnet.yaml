@@ -1,0 +1,18 @@
+# Open WebUI を tailnet に https で公開（https://openwebui.ayu-mamba.ts.net）
+# Tailscale の L7 Ingress（ProxyGroup なしの単独プロキシ）が ts.net の証明書で TLS を終端し、openwebui へ http で渡す
+# 旧 Service（openwebui-tailnet / openwebui-lan）と旧 tailnet デバイスを削除した後に適用する。残っていると openwebui-1 になる
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: openwebui-tailnet
+  namespace: ai
+spec:
+  ingressClassName: tailscale
+  defaultBackend:
+    service:
+      name: openwebui
+      port:
+        number: 80
+  tls:
+    - hosts:
+        - openwebui
