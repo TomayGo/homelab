@@ -75,6 +75,7 @@ class Config:
     prompt_template: str
     ip_to_node: dict
     # Ansible の適用中に、新しい poller.py が古い config.json を読んでも落ちないように、既定値を持たせる（defaults/main.yml と同じ値）
+    service_tier: str = "default"
     pool_window_seconds: int = 300
     max_batch_groups: int = 5
     max_batch_alerts: int = 30
@@ -318,12 +319,18 @@ class T3:
         return data
 
     def start(self, title, prompt):
+        options = ["--option", f"effort={self.cfg.effort}"]
+        if self.cfg.provider == "codex":
+            options = [
+                "--option", f"reasoningEffort={self.cfg.effort}",
+                "--option", f"serviceTier={self.cfg.service_tier}",
+            ]
         argv = [
             self.cfg.t3, "thread", "start",
             "--title", title,
             "--provider", self.cfg.provider,
             "--model", self.cfg.model,
-            "--option", f"effort={self.cfg.effort}",
+            *options,
             "--json",
             self.cfg.project, "-",
         ]

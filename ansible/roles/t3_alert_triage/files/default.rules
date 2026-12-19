@@ -1,0 +1,14 @@
+# prefix_rule は引数単位の前方一致。origin と標準的な refspec を対象にする。
+unsafe_push = ["--force", "--force-with-lease", "--force-if-includes", "-f", "-uf", "-fu", "-vf", "-fv", "--mirror", "--delete", "-d", "main", "master", "refs/heads/main", "refs/heads/master", "HEAD:main", "HEAD:master", "HEAD:refs/heads/main", "HEAD:refs/heads/master", "main:main", "master:master"]
+prefix_rule(pattern=["git", "push", unsafe_push], decision="forbidden")
+prefix_rule(pattern=["git", "push", "origin", unsafe_push], decision="forbidden")
+prefix_rule(pattern=["git", "push", ["-u", "--set-upstream"], "origin", unsafe_push], decision="forbidden")
+prefix_rule(pattern=["git", "push", "origin", ["-u", "--set-upstream"], unsafe_push], decision="forbidden")
+prefix_rule(pattern=["gh", "pr", "merge"], decision="forbidden")
+prefix_rule(pattern=[["reboot", "shutdown", "poweroff", "halt", "ha-manager"]], decision="forbidden")
+prefix_rule(pattern=[["qm", "pct"], "destroy"], decision="forbidden")
+# pve* 等の部分一致はできない。実機のサービス停止はすべて禁止。
+prefix_rule(pattern=["systemctl", ["stop", "reboot", "poweroff", "halt"]], decision="forbidden")
+prefix_rule(pattern=["loginctl", ["reboot", "poweroff", "halt"]], decision="forbidden")
+prefix_rule(pattern=[["tofu", "terraform"], "destroy"], decision="forbidden")
+prefix_rule(pattern=[["tofu", "terraform"], "apply", "-destroy"], decision="forbidden")

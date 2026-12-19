@@ -116,8 +116,8 @@ class Base(unittest.TestCase):
             pool_window_seconds=0,
             max_batch_groups=1,
             max_batch_alerts=30,
-            model="claude-sonnet-5-5",
-            provider="claudeAgent",
+            model="gpt-6.3-astra",
+            provider="codex",
             effort="high",
             project="/home/t3/homelab",
             alertmanager_proxy_path="/api/v1/namespaces/monitoring/services/kube-prometheus-stack-alertmanager:http-web/proxy",
@@ -279,9 +279,10 @@ class CycleTests(Base):
             [
                 "t3", "thread", "start",
                 "--title", "[Alert] ns=netbox|node=-: KubeDeploymentReplicasMismatch (+1)",
-                "--provider", "claudeAgent",
-                "--model", "claude-sonnet-5-5",
-                "--option", "effort=high",
+                "--provider", "codex",
+                "--model", "gpt-6.3-astra",
+                "--option", "reasoningEffort=high",
+                "--option", "serviceTier=default",
                 "--json",
                 "/home/t3/homelab", "-",
             ],
@@ -293,6 +294,20 @@ class CycleTests(Base):
         self.assertEqual(self.state["counters"]["threads_created_total"], 1)
         _, list_argv, _ = self.fake.of("list")[0]
         self.assertEqual(list_argv, ["t3", "thread", "list", "--project", "/home/t3/homelab", "--json"])
+
+    def test_legacy_claude_config_and_options(self):
+        data = dict(vars(self.cfg), provider="claudeAgent", model="claude-sonnet-5-5")
+        del data["service_tier"]
+        path = self.tmp / "config.json"
+        path.write_text(json.dumps(data), encoding="utf-8")
+        self.cfg = poller.load_config(path)
+        self.assertEqual(self.cfg.service_tier, "default")
+        self.fake.alerts = [alert("HostDown")]
+        self.stabilize()
+        [(_, argv, _)] = self.fake.of("start")
+        self.assertEqual(argv[argv.index("--provider"):argv.index("--json")], [
+            "--provider", "claudeAgent", "--model", "claude-sonnet-5-5", "--option", "effort=high",
+        ])
 
     def test_stage2_enabled_prompt(self):
         self.cfg.stage2_enabled = True

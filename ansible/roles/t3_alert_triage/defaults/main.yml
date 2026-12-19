@@ -22,9 +22,10 @@ t3_alert_triage_pool_window_seconds: 300
 t3_alert_triage_max_batch_groups: 5
 t3_alert_triage_max_batch_alerts: 30
 
-t3_alert_triage_provider: "claudeAgent"
-t3_alert_triage_model: "claude-sonnet-5-5"
+t3_alert_triage_provider: "codex"
+t3_alert_triage_model: "gpt-6.3-astra"
 t3_alert_triage_effort: "high"
+t3_alert_triage_service_tier: "default"
 
 t3_alert_triage_user: t3
 t3_alert_triage_home: /home/t3
@@ -69,5 +70,5 @@ t3_alert_triage_ai_memory_host: ai-memory.ayu-mamba.ts.net
 t3_alert_triage_dir: /opt/t3-alert-triage
 t3_alert_triage_t3_version: "0.1.14"
 t3_alert_triage_t3_sha256: "fa7dac81fc43fe23a0fca9aff1dfbbd3aee1c34de8081a5c3055246153ced0d2"
-t3_alert_triage_claude_version: "2.1.332"
-t3_alert_triage_claude_sha256: "a2df1f41bb00250992926420d0063f89b127cb81abdd284dbefb80c50ff1d026"
+t3_alert_triage_codex_version: "0.179.0"
+t3_alert_triage_codex_sha256: "8b465d21c85547983e2b4c789f5c05075b746fcff7cd67455b65481c78c93e74"
