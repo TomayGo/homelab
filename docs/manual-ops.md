@@ -7,7 +7,7 @@
 Ansible、OpenTofu、kubectl などを流す起点は、HA の踏み台VM `bastion`（VMID 110、192.168.1.78、`root`でSSH）。pve-1に依存しないよう、HAのrule `bastion-prefer-pve-2`でpve-2を優先して動かす（`ansible/playbooks/ha.yml`）。
 
 - リポジトリは`/opt/homelab`にある（`scripts/bastion-bootstrap.sh`がcloneする）。作業は`cd /opt/homelab/ansible`や`cd /opt/homelab/tofu/proxmox`から行う
-- 入っているもの：`ansible-core`、Ansibleのコレクション（`/usr/share/ansible/collections`、`ansible/requirements.yml`と同じ版）、`/opt/iac-venv`（proxmoxer）、`kubectl`、`talosctl`、`tofu`、`sops`、`helm`、`kustomize`、`argocd`、`restic`、`ksops`、`age`、`tailscale`。構成は`ansible/playbooks/bastion.yml`（ロール`iac_tools`、`node_exporter`、`pvectl`、`t3_alert_triage`）。`t3_alert_triage`は`t3`、`claude`、`gh`も入れる（下の「自動アラートトリアージ」）。`pvectl`はv0.3.0から入れる（下の「pvectl（bastionから動かす）」）
+- 入っているもの：`ansible-core`、Ansibleのコレクション（`/usr/share/ansible/collections`、`ansible/requirements.yml`と同じ版）、`/opt/iac-venv`（proxmoxer）、`kubectl`、`talosctl`、`tofu`、`sops`、`helm`、`kustomize`、`argocd`、`restic`、`ksops`、`age`、`tailscale`。構成は`ansible/playbooks/bastion.yml`（ロール`iac_tools`、`node_exporter`、`pvectl`、`t3_alert_triage`）。`t3_alert_triage`は`t3`、`codex`、`gh`も入れる（下の「自動アラートトリアージ」）。`pvectl`はv0.3.0から入れる（下の「pvectl（bastionから動かす）」）
 - 変更は、bastion自身に`cd /opt/homelab/ansible && ansible-playbook playbooks/bastion.yml -c local --check --diff`で確認してから本適用する（自分自身に流すので`-c local`）
 - 秘密情報は、bastionの上に手で置く（Repoには入れない。bastionはvzdumpの対象なので、下の秘密情報はバックアップのアーカイブにも入る。Google Drive側は`rclone crypt`で暗号化されている）：age鍵`~/.config/sops/age/keys.txt`、OpenTofuのstateパスフレーズ`~/.config/homelab/tofu-state-passphrase`。`tofu/proxmox/env.sh`と`tofu/talos/env.sh`は、このパスフレーズを読み込む
 - tailnetへの参加（`tailscale up`）とsshdの設定は、Ansibleで触らない。再作成したら手で行う
@@ -23,7 +23,13 @@ Ansible、OpenTofu、kubectl などを流す起点は、HA の踏み台VM `basti
 - 上限：同時に1本、1時間に3本、24時間に8本（まとめた起票も1本。追記は1スレッドで2回まで。使い切った後に新しいアラートが加わると、スレッドには送らず、ログに`send limit reached …`を出す）
 - 状態は`/home/t3/.local/state/t3-alert-poller/state.json`、ログは`journalctl _SYSTEMD_USER_UNIT=t3-alert-poller.service`、メトリクスは`t3_alert_poller_*`（このメトリクスを見るアラートルールは、まだない）
 
-#### 初回セットアップ（bastionで。再作成した後も同じ）
+#### 初回セットアップとClaudeからの移行
+
+ロールはT3 Code `0.1.14`、Codex CLI `0.179.0`（Linux x86_64、SHA256固定）、`gh`を入れる。`~t3/.codex/config.toml`に`ai-memory`を登録し、`bm_delete`と`bm_move`を無効にする。既存の設定がある場合は、同じキーやテーブルを重複させず、トップレベルの独自設定が配布するテーブルに入らないよう事前に整理する。`AGENTS.md`と`rules/default.rules`はroot所有。ルールは引数単位の前方一致で、別のリモート名、任意のrefspec、ラッパー経由などを網羅できない。実機変更禁止は常に守る。
+
+**最初に**下の「止める、戻す」で`T3RelayPause`のSilenceを作り、IDと期限を控える。移行時はポーラーの保留を確認し、T3で未`settle`の旧スレッドを確認する。対応中のものは完了を待ち、内容を確認してから`settle`する。実行中のターンが残っている間は進めない。期限までに確認が終わらなければtimerを止める。
+
+移行時は下の「段階の切り替え」の手順でAnsibleの差分確認と適用を行い、`machinectl shell t3@`で手順4のCodexログインだけを行って手順6に進む。既存の鍵、clone、サービス登録は再作成しない。新規・再作成時は手順1から行う。
 
 1. RAMを4GiBにする：`cd /opt/homelab && git pull --ff-only && cd ansible && ansible-playbook playbooks/guests.yml --check --diff`で差分（`memory`）を確かめて本適用する。再起動するまで反映されないので、PVEノードで`ha-manager status | grep vm:110`を実行して`bastion`が動いているノードを確かめ、そのノードで`qm reboot 110`を実行する。起動したら、そのノードで`qm pending 110`を実行して、`cur memory: 4096`で保留中の変更（`new memory`）がないことを確かめる
 2. bastionに入り直し、`cd /opt/homelab/ansible`してから`ansible-playbook playbooks/bastion.yml -c local --check --diff`で確かめて本適用する
@@ -51,8 +57,8 @@ Ansible、OpenTofu、kubectl などを流す起点は、HA の踏み台VM `basti
    ```sh
    # ホスト鍵の指紋を人が確かめて受け入れる（確かめていないと、エージェントの ssh が止まる）
    for h in pve-1 pve-2 pve-3 sdr ap mc dtv; do ssh root@$h true; done
-   claude auth login
-   claude mcp add --transport http --scope user ai-memory http://ai-memory.ayu-mamba.ts.net/mcp
+   codex login --device-auth
+   codex login status
    git clone https://github.com/TomayGo/homelab.git ~/homelab
    t3 service install
    t3 project add ~/homelab
@@ -60,21 +66,23 @@ Ansible、OpenTofu、kubectl などを流す起点は、HA の踏み台VM `basti
 
    スレッドの実行モードはT3の既定の`full-access`のままにする（承認を求める設定にすると、自動起票したスレッドが承認待ちで止まる）
 5. 画面につなぐ（`t3`のシェルで）：`t3 up --connect --headless`でT3 Connectを有効にする（表示されるURLとコードで、手元の端末からサインインする）。既定はT3 Connectのみにする。LANやtailnetから直接つなぐ（Local network）必要があるときだけ、`t3 up --lan`も実行し、端末を`t3 pair`で登録する。Local networkでは`0.0.0.0:3773`で待ち受け、LANとtailnetのどこからでもポートに届く（守りはペアリングコードだけ）ので、`--lan`を使うなら、nftablesなどで接続元を絞ることを推奨する（このRepoには、bastion向けの設定はまだない）。有効になっている接続方法は`t3 status`で確かめる。`tailscale serve`は要らない。`t3 up`は`t3code.service`を再起動して実行中のターンを止めることがあるので、あとから設定を変えるときは、実行中のスレッドがないことを確かめる
-6. 下の「claude.aiのコネクタの確認」の3つをすべて満たしてから、`t3`のシェルでポーラーのtimerを有効にする。既定は`t3_alert_triage_dry_run: false`なので、有効にすると、そのとき発報中のグループが起票される。確認より先に有効にしない
+6. T3 Codeの設定で`codex`プロバイダが有効なことを確かめる。`t3`のシェルで`systemctl --user daemon-reload`、`systemctl --user restart t3code.service`を実行する。
+7. `cd ~/homelab && codex mcp list`で`ai-memory`を確認する。次のように自動起票と同じ条件で手動スレッドを作り、T3上でモデルと両オプションの反映、`~/.codex/AGENTS.md`の適用、`ai-memory`の検索・読み取り、`bm_delete`と`bm_move`がツール一覧にないこと、最後に`settle`できたことを確認する。
 
    ```sh
-   systemctl --user enable --now t3-alert-poller.timer
+   t3 thread start --title 'Codex 移行確認' --provider codex --model gpt-6.3-astra \
+     --option reasoningEffort=high --option serviceTier=default --json ~/homelab - <<'EOF'
+   適用中の運用ルールから Stage 0 と実機操作の制約を要約してください。
+   ai-memory で README を検索して読み、利用可能なツール名を報告してください。
+   変更や書き込みは行わず、確認が済んだらこのスレッドを settle してください。
+   EOF
    ```
 
-#### claude.aiのコネクタの確認
+8. すべて確認できたら`systemctl --user enable --now t3-alert-poller.timer`でtimerを有効にし、下の`amtool silence expire <ID>`で今回の保留だけを解除する。既定は`dry_run: false`なので発報中のグループが起票対象になる。失敗時は保留を維持してtimerを止める。
 
-claude.aiのコネクタ（Gmail、Driveなど）は、`claude`のログインについてくる。`t3`では`ENABLE_CLAUDEAI_MCP_SERVERS=false`で切っている（`~/.claude/settings.json`と`t3code-10-triage.conf`の2か所）。**`t3-alert-poller.timer`を有効にする前と、この2か所を変えた後は、反映と`t3code.service`の再起動を済ませて、次の3つをすべて確かめる（必須）**。
+#### 移行後の旧Claudeの撤去
 
-1. `settings.json`の側：`t3`のシェルで`cd ~/homelab && claude mcp list`を実行し、`ai-memory`があって、`claude.ai`で始まる行がないこと
-2. unitの環境変数：`root`で`systemctl --user -M t3@ show t3code.service -p Environment`を実行し、`ENABLE_CLAUDEAI_MCP_SERVERS=false`があること（表示されるのは読み込んだunitの設定で、動いているプロセスに効くのは再起動の後）
-3. `t3code.service`の側（自動起票と同じ経路）：T3の画面で手動のスレッドを起こし、使えるMCPサーバーとツールの名前を一覧させて、claude.aiのコネクタ（`mcp__claude_ai_…`）がないこと
-
-1つでも満たさない間は、timerを有効にしない（有効にしてあれば、`root`で`systemctl --user -M t3@ disable --now t3-alert-poller.timer`を実行して止める）。
+旧スレッドへの追記や切り戻しが不要になったら、T3で`claudeAgent`を無効化し、`t3`のシェルで`claude auth logout`を行う。認証を失効させ、他用途の設定がないことを確認してから`~t3/.claude`（認証・設定を含む）と`~t3/.claude.json`を削除する。rootで`readlink -f /usr/local/bin/claude`を確認し、このロールの旧版を指すリンクだけを外す。`/opt/t3-alert-triage/claude-*`は対象の版を個別に確認して削除する。ロールは旧ファイルを自動削除しない。
 
 #### 段階の切り替え
 
@@ -93,7 +101,7 @@ runuser -u t3 -- git -C /home/t3/homelab pull --ff-only
 段階は次の順に上げる。既定はStage 0/1（Phase 1。`dry_run: false`、`stage2_enabled: false`）。
 
 1. **Dry-Run**（`t3_alert_triage_dry_run: true`）：起票せず、`DRY-RUN would start: …`（まとめたときは`DRY-RUN would start batch: … pooled_groups=N: …`）をログに出す。プール窓で待っている間は`pooling: …`。1時間に3本、24時間に8本の上限はDry-Runでも数える（超えた分は`rate limited: …`）。数日か、次の`pvectl`の保守まで見て、グルーピングと保留の判定を確かめる。判定を確かめ直すときは、PRで`true`に戻す
-2. **Stage 0/1**（既定）：`t3_alert_triage_dry_run: false`（上のコネクタの確認が済んでから）。読み取り調査と自動`settle`まで。`gh`にトークンを入れなければ、pushはできない。Dry-Runの記録は引き継がないので、切り替えた直後に、そのとき発報中のグループが起票される（同時1本、1時間に3本、24時間に8本まで）。残したくない発報は、先に片付けるかSilenceする
+2. **Stage 0/1**（既定）：`t3_alert_triage_dry_run: false`（上のCodex手動スレッドの確認が済んでから）。読み取り調査と自動`settle`まで。`gh`にトークンを入れなければ、pushはできない。Dry-Runの記録は引き継がないので、切り替えた直後に、そのとき発報中のグループが起票される（同時1本、1時間に3本、24時間に8本まで）。残したくない発報は、先に片付けるかSilenceする
 3. **Stage 2**：次の2つを済ませてから、`t3_alert_triage_stage2_enabled: true`
    - GitHubのruleset `protect-main`を、「PR必須、承認0件、bypassなし」にする（下の「`protect-main`の設定」）。下のトークンは持ち主本人として動くので、bypass listに持ち主や管理者ロールを入れると、トークンのpushも通るおそれがある。承認は0件なので、トークンで自分のPRをマージできる（マージの禁止は指示だけで守っている）
    - `TomayGo/homelab`だけを対象にしたFine-grained PAT（`Contents`と`Pull requests`がRead and write、`Metadata`がRead。`Workflows`は付けない）を発行し、`t3`のシェルで登録する
@@ -163,9 +171,9 @@ systemctl --user -M t3@ stop t3code.service app-t3code-agents.slice
 - `playbooks/bastion.yml`からロール`t3_alert_triage`と、`node_exporter`のtextfileの指定を外すPR
 - `/var/lib/node_exporter/textfile_collector/t3_alert_poller.prom`の削除
 - PATのrevoke、PVEとsdrの`authorized_keys`から`t3@bastion`の行の削除
-- `t3`のシェルで`gh auth logout`と`claude mcp remove --scope user ai-memory`。`/etc/hosts`と`/etc/cloud/templates/hosts.debian.tmpl`から`ANSIBLE MANAGED BLOCK (t3_alert_triage)`のブロックを消す
+- `t3`のシェルで`gh auth logout`と`codex logout`。`/etc/hosts`と`/etc/cloud/templates/hosts.debian.tmpl`から`ANSIBLE MANAGED BLOCK (t3_alert_triage)`のブロックを消す
 - 作業ツリー`/home/t3/worktrees`の削除（未pushの変更がないことを確かめてから）
-- `loginctl disable-linger t3`と`userdel -r t3`、`/opt/t3-alert-triage`と`/usr/local/bin/{t3,claude}`の削除
+- `loginctl disable-linger t3`と`userdel -r t3`、`/opt/t3-alert-triage`と`/usr/local/bin/{t3,codex}`の削除
 - `gh`をほかで使っていなければ`apt-get purge gh`
 
 ## pvectl（bastionから動かす）

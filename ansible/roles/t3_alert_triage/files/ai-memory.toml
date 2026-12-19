@@ -1,0 +1,3 @@
+[mcp_servers.ai-memory]
+url = "http://ai-memory.ayu-mamba.ts.net/mcp"
+disabled_tools = ["bm_delete", "bm_move"]

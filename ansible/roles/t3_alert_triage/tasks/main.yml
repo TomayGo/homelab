@@ -1,8 +1,8 @@
-# bastion に、非特権ユーザー t3 の自動アラートトリアージ（T3 Code、claude、60 秒周期のポーラー）を置く。
+# bastion に、非特権ユーザー t3 の自動アラートトリアージ（T3 Code、codex、60 秒周期のポーラー）を置く。
 # bootstrap が -c local で流すので ansible.builtin のモジュールだけを使う。--check 対応。
 # iac_tools（kubectl、talosctl）と node_exporter のあとに流す。
 # ここで置かないもの（手で行う。docs/manual-ops.md の「自動アラートトリアージ」）:
-#   資格情報（kubeconfig、talosconfig、SSH 鍵、claude と gh のログイン）、t3 service install、t3 project add、timer の enable
+#   資格情報（kubeconfig、talosconfig、SSH 鍵、codex と gh のログイン）、t3 service install、t3 project add、timer の enable
 - name: Supported platform
   ansible.builtin.assert:
     that:
@@ -70,7 +70,7 @@
     - "{{ t3_alert_triage_dir }}"
     - "{{ t3_alert_triage_dir }}/cache"
     - "{{ t3_alert_triage_dir }}/t3-{{ t3_alert_triage_t3_version }}"
-    - "{{ t3_alert_triage_dir }}/claude-{{ t3_alert_triage_claude_version }}"
+    - "{{ t3_alert_triage_dir }}/codex-{{ t3_alert_triage_codex_version }}"
 
 # tar の先頭が t3 本体なので、展開が終わった印は別のファイルにする
 - name: Installed marker of t3
@@ -109,20 +109,40 @@
         group: root
         mode: "0644"
 
-- name: Installed file of claude
+- name: Installed marker of codex
   ansible.builtin.stat:
-    path: "{{ t3_alert_triage_dir }}/claude-{{ t3_alert_triage_claude_version }}/claude"
-  register: t3_alert_triage_claude_stat
+    path: "{{ t3_alert_triage_dir }}/codex-{{ t3_alert_triage_codex_version }}/.installed"
+  register: t3_alert_triage_codex_marker
 
-- name: Download claude {{ t3_alert_triage_claude_version }}
-  ansible.builtin.get_url:
-    url: "https://downloads.claude.ai/claude-code-releases/{{ t3_alert_triage_claude_version }}/linux-x64/claude"
-    dest: "{{ t3_alert_triage_dir }}/claude-{{ t3_alert_triage_claude_version }}/claude"
-    checksum: "sha256:{{ t3_alert_triage_claude_sha256 }}"
-    owner: root
-    group: root
-    mode: "0755"
-  when: not t3_alert_triage_claude_stat.stat.exists and not ansible_check_mode
+- name: Install codex {{ t3_alert_triage_codex_version }}
+  when: not t3_alert_triage_codex_marker.stat.exists and not ansible_check_mode
+  vars:
+    t3_alert_triage_codex_archive: "{{ t3_alert_triage_dir }}/cache/codex-{{ t3_alert_triage_codex_version }}-linux-x64.tar.gz"
+  block:
+    - name: Download codex
+      ansible.builtin.get_url:
+        url: "https://github.com/openai/codex/releases/download/rust-v{{ t3_alert_triage_codex_version }}/codex-x86_64-unknown-linux-musl.tar.gz"
+        dest: "{{ t3_alert_triage_codex_archive }}"
+        checksum: "sha256:{{ t3_alert_triage_codex_sha256 }}"
+        owner: root
+        group: root
+        mode: "0644"
+
+    - name: Unpack codex
+      ansible.builtin.unarchive:
+        src: "{{ t3_alert_triage_codex_archive }}"
+        dest: "{{ t3_alert_triage_dir }}/codex-{{ t3_alert_triage_codex_version }}"
+        remote_src: true
+        extra_opts:
+          - --no-same-owner
+
+    - name: Mark codex as installed
+      ansible.builtin.copy:
+        content: "{{ t3_alert_triage_codex_sha256 }}\n"
+        dest: "{{ t3_alert_triage_dir }}/codex-{{ t3_alert_triage_codex_version }}/.installed"
+        owner: root
+        group: root
+        mode: "0644"
 
 # check mode ではダウンロードしないので、入れる予定を表示する
 - name: Report instead of installing (check mode) the binaries
@@ -132,17 +152,17 @@
   when: ansible_check_mode and not (item.installed | bool)
   loop:
     - { name: "t3 {{ t3_alert_triage_t3_version }}", installed: "{{ t3_alert_triage_t3_marker.stat.exists }}" }
-    - { name: "claude {{ t3_alert_triage_claude_version }}", installed: "{{ t3_alert_triage_claude_stat.stat.exists }}" }
+    - { name: "codex {{ t3_alert_triage_codex_version }}", installed: "{{ t3_alert_triage_codex_marker.stat.exists }}" }
 
 - name: Symlinks in /usr/local/bin
   ansible.builtin.file:
-    src: "{{ t3_alert_triage_dir }}/{{ item.dir }}/{{ item.name }}"
+    src: "{{ t3_alert_triage_dir }}/{{ item.dir }}/{{ item.binary }}"
     dest: "/usr/local/bin/{{ item.name }}"
     state: link
     force: true
   loop:
-    - { name: t3, dir: "t3-{{ t3_alert_triage_t3_version }}" }
-    - { name: claude, dir: "claude-{{ t3_alert_triage_claude_version }}" }
+    - { name: t3, binary: t3, dir: "t3-{{ t3_alert_triage_t3_version }}" }
+    - { name: codex, binary: codex-x86_64-unknown-linux-musl, dir: "codex-{{ t3_alert_triage_codex_version }}" }
 
 # --- t3 のホーム（textfile collector の権限は node_exporter ロールが持つ。playbooks/bastion.yml で値を渡す）---
 - name: Report instead of configuring (check mode) the home of the triage user
@@ -170,7 +190,7 @@
         - { path: .local, mode: "0700" }
         - { path: .local/state, mode: "0700" }
         - { path: .local/state/t3-alert-poller, mode: "0700" }
-        - { path: .claude, mode: "0700" }
+        - { path: .codex, mode: "0700" }
         - { path: .kube, mode: "0700" }
         - { path: .talos, mode: "0700" }
         - { path: .ssh, mode: "0700" }
@@ -178,7 +198,15 @@
       loop_control:
         label: "{{ item.path }}"
 
-    # ポーラーの一式と claude のルール・設定は root の所有にする（エージェントが誤って書き換えないように）
+    - name: Codex rules directory
+      ansible.builtin.file:
+        path: "{{ t3_alert_triage_home }}/.codex/rules"
+        state: directory
+        owner: root
+        group: root
+        mode: "0755"
+
+    # ポーラーの一式と Codex のルールは root の所有にする（エージェントが誤って書き換えないように）
     - name: Directory of the poller
       ansible.builtin.file:
         path: "{{ t3_alert_triage_home }}/alert-triage"
@@ -212,24 +240,44 @@
         group: root
         mode: "0644"
 
-    - name: Operating rules for claude
+    - name: Operating rules for Codex
       ansible.builtin.copy:
-        src: CLAUDE.md
-        dest: "{{ t3_alert_triage_home }}/.claude/CLAUDE.md"
+        src: "{{ item.src }}"
+        dest: "{{ t3_alert_triage_home }}/.codex/{{ item.dest }}"
         owner: root
-        group: "{{ t3_alert_triage_user }}"
+        group: root
         mode: "0644"
+      loop:
+        - { src: AGENTS.md, dest: AGENTS.md }
+        - { src: default.rules, dest: rules/default.rules }
 
-    # claude の自動更新が ~/.local/bin に新しい版を入れて、固定版を隠さないようにする。このファイルは毎回上書きする。
-    # claude.ai のコネクタ（Gmail、Drive など）はログインについてくるので、エージェントに持たせないように切る
-    - name: Settings of claude
-      ansible.builtin.copy:
-        content: |
-          {"env": {"DISABLE_AUTOUPDATER": "1", "ENABLE_CLAUDEAI_MCP_SERVERS": "false"}}
-        dest: "{{ t3_alert_triage_home }}/.claude/settings.json"
-        owner: root
+    # Codex がプロジェクトの信頼設定などを書き戻すので t3 所有とし、追記を残す。
+    # TOML のトップレベルのキーが他のテーブルに入らないよう、先頭に置く。
+    - name: Codex top-level settings
+      ansible.builtin.blockinfile:
+        path: "{{ t3_alert_triage_home }}/.codex/config.toml"
+        create: true
+        insertbefore: BOF
+        block: "{{ lookup('ansible.builtin.file', 'config.toml') }}"
+        owner: "{{ t3_alert_triage_user }}"
         group: "{{ t3_alert_triage_user }}"
-        mode: "0644"
+        mode: "0600"
+      diff: false
+      no_log: true
+
+    # 既存のトップレベルキーを MCP テーブルに取り込まないよう末尾に置く。
+    - name: Codex ai-memory table
+      ansible.builtin.blockinfile:
+        path: "{{ t3_alert_triage_home }}/.codex/config.toml"
+        create: true
+        marker: "# {mark} ANSIBLE MANAGED BLOCK (ai-memory)"
+        insertafter: EOF
+        block: "{{ lookup('ansible.builtin.file', 'ai-memory.toml') }}"
+        owner: "{{ t3_alert_triage_user }}"
+        group: "{{ t3_alert_triage_user }}"
+        mode: "0600"
+      diff: false
+      no_log: true
 
     - name: systemd user units
       ansible.builtin.copy:
@@ -250,16 +298,21 @@
 - name: Credentials placed by hand
   ansible.builtin.stat:
     path: "{{ t3_alert_triage_home }}/{{ item }}"
+    get_checksum: false
+    get_mime: false
   loop:
     - .kube/config
     - .talos/config
     - .ssh/id_ed25519
-    - .claude/.credentials.json
+    - .codex/auth.json
   register: t3_alert_triage_credentials
 
 - name: Report credentials to place by hand
   ansible.builtin.debug:
-    msg: "手で置く: {{ t3_alert_triage_home }}/{{ item.item }}（docs/manual-ops.md の「自動アラートトリアージ」）"
+    msg: >-
+      {{ 't3 で codex login --device-auth' if item.item == '.codex/auth.json'
+         else '手で置く: ' ~ t3_alert_triage_home ~ '/' ~ item.item }}
+      （docs/manual-ops.md の「自動アラートトリアージ」）
   when: not item.stat.exists
   loop: "{{ t3_alert_triage_credentials.results }}"
   loop_control:
