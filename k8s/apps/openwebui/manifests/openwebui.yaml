@@ -44,7 +44,7 @@ spec:
           type: RuntimeDefault
       containers:
         - name: openwebui
-          image: ghcr.io/open-webui/open-webui:v0.14.0
+          image: ghcr.io/open-webui/open-webui:v0.14.3
           imagePullPolicy: IfNotPresent
           securityContext:
             allowPrivilegeEscalation: false
