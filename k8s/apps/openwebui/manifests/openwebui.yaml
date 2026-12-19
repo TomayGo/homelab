@@ -84,8 +84,16 @@ spec:
                 secretKeyRef:
                   name: openwebui
                   key: webui-secret-key
+            # Tailscale Ingress (https://openwebui.ayu-mamba.ts.net) に一本化。
+            # v0.14.3 の Origin チェックと Secure Cookie に対応する。
             - name: WEBUI_URL
-              value: "http://owui.home"
+              value: "https://openwebui.ayu-mamba.ts.net"
+            - name: CORS_ALLOW_ORIGIN
+              value: "https://openwebui.ayu-mamba.ts.net"
+            - name: WEBUI_AUTH_COOKIE_SECURE
+              value: "true"
+            - name: WEBUI_SESSION_COOKIE_SECURE
+              value: "true"
           volumeMounts:
             - name: data
               mountPath: /app/backend/data
@@ -120,33 +128,13 @@ spec:
           persistentVolumeClaim:
             claimName: openwebui-data
 ---
-# LAN 側 VIP (MetalLB lan-pool の空き .93)
+# Tailscale Ingress backend 用の ClusterIP Service（PR 2 で standalone Ingress を追加する）
+# 注: ProxyGroup 版 Ingress / loadBalancerClass は既知の上流バグで不可
 apiVersion: v1
 kind: Service
 metadata:
-  name: openwebui-lan
+  name: openwebui
   namespace: ai
-spec:
-  type: LoadBalancer
-  loadBalancerIP: 192.168.1.93
-  selector:
-    app: openwebui
-  ports:
-    - name: http
-      port: 80
-      targetPort: http
-      protocol: TCP
----
-# tailnet 側。ClusterIP + expose アノテーションが唯一動く経路
-# (ProxyGroup ingress / loadBalancerClass は既知の上流バグで不可)
-apiVersion: v1
-kind: Service
-metadata:
-  name: openwebui-tailnet
-  namespace: ai
-  annotations:
-    tailscale.com/expose: "true"
-    tailscale.com/hostname: openwebui
 spec:
   type: ClusterIP
   selector:
