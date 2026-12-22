@@ -32,8 +32,10 @@ guests:
     onboot: 1
     ostype: l26
     scsihw: virtio-scsi-single
-    numa: 0
-    boot: order=scsi0;net0
+    agent: enabled=1
+    serial0: socket
+    vga: serial0
+    boot: order=scsi0
     net0: virtio=BC:24:11:0A:7A:AF,bridge=vmbr0,mtu=1460
 - vmid: 500
   node: pve-2
@@ -46,7 +48,7 @@ guests:
     onboot: 1
     features: nesting=1
     net0: name=net0,bridge=vmbr0,hwaddr=BC:24:11:A6:4C:1E,ip=dhcp,type=veth
-    ostype: ubuntu
+    ostype: debian
 - vmid: 101
   node: pve-2
   type: qemu

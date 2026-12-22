@@ -1,4 +1,4 @@
-# ゲストの内部（手順書 6-4）。ap（hostapd、ネットワーク、Wi-Fi ドライバ、監視）と mc（OS の設定だけ。Minecraft サーバ自体の設定は管理しない）
+# ゲストの内部（手順書 6-4）。ap（hostapd、ネットワーク、Wi-Fi ドライバ、監視）と mc（現在は配布対象なし）
 - name: Guest internals
   hosts: guests
   gather_facts: false
