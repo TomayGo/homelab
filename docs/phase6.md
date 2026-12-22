@@ -1,5 +1,11 @@
 # Phase 6 実施記録（2026-10-09完了）
 
+## Debian 13 への移行後（2026-12-23 追記）
+
+- VM 106（mc）は Debian 13 genericcloud に移行した。起動は scsi0 のみで、QEMU Guest Agent とシリアルコンソールを有効にした。復旧時は記録から省いた Cloud-Init の SSH 公開鍵（`sshkeys`）を別途設定する。
+- mc への netplan と GRUB の設定ファイルの配布を終了した。`host_files: []` のため配布処理はスキップされる。ap の netplan は引き続き管理する。
+- CT 500（discordbots）も Debian 13 に移行し、`ostype` を `debian` に変更した。
+
 ## 6-3 設定ファイルの記録（完了）
 
 - `ansible/playbooks/collect-guests.yml`：`/etc/pve/nodes/*/{qemu-server,lxc}/*.conf`を`ansible/guest-configs/`に回収する（読み取りのみ）
@@ -103,7 +109,7 @@
   - `roles/host_files`：`host_vars/<host>/host_files.yml`の一覧（パス、所有者、権限、変更時のhandler）に従って、`ansible/host_files/<host>/`のファイルを配る
     - Wi-Fiのパスフレーズ（`sae_password`、3つの設定で同じ値）は`host_vars/ap/wifi.sops.yaml`。テンプレートのタスクはdiffを出さない
     - ネットワーク（netplan）を変えたときのhandlerは`netplan generate`まで。反映は実機のそばで手で行う
-  - Minecraftサーバ自体の設定（`server.properties`、`user_jvm_args.txt`、`minecraft.service`）は、2026-10-09にユーザーの指示で管理対象から外した。mcで管理するのはOSの設定（netplan、grub）だけ
+  - Minecraftサーバ自体の設定（`server.properties`、`user_jvm_args.txt`、`minecraft.service`）は、2026-10-09にユーザーの指示で管理対象から外した。当時はmcのOSの設定（netplan、grub）だけを管理した
 - 対象
   - ap：hostapdの設定3つとsystemdの上書き2つ、netplan、networkdの3ファイル（MLD snoopingの無効化を含む）、modprobe 4つ、sysctl、grub、wifi-exporter、wifi-watchdog（service/timer/スクリプト）、metrics.sh、vpnserver.service（unitのファイルだけ。無効のまま）
   - mc：netplan、grub
