@@ -98,13 +98,13 @@ runuser -u t3 -- git -C /home/t3/homelab pull --ff-only
 
 `files/t3code-10-triage.conf`を変えたときは、playbookは`daemon-reload`までしかしない。実行中のスレッドがないことを確かめて、`systemctl --user -M t3@ restart t3code.service`で反映する。
 
-段階は次の順に上げる。既定はStage 0/1（Phase 1。`dry_run: false`、`stage2_enabled: false`）。
+既定は Phase 2（Stage 2、`dry_run: false`、`stage2_enabled: true`）。修正 PR を自動作成する。
 
 1. **Dry-Run**（`t3_alert_triage_dry_run: true`）：起票せず、`DRY-RUN would start: …`（まとめたときは`DRY-RUN would start batch: … pooled_groups=N: …`）をログに出す。プール窓で待っている間は`pooling: …`。1時間に3本、24時間に8本の上限はDry-Runでも数える（超えた分は`rate limited: …`）。数日か、次の`pvectl`の保守まで見て、グルーピングと保留の判定を確かめる。判定を確かめ直すときは、PRで`true`に戻す
-2. **Stage 0/1**（既定）：`t3_alert_triage_dry_run: false`（上のCodex手動スレッドの確認が済んでから）。読み取り調査と自動`settle`まで。`gh`にトークンを入れなければ、pushはできない。Dry-Runの記録は引き継がないので、切り替えた直後に、そのとき発報中のグループが起票される（同時1本、1時間に3本、24時間に8本まで）。残したくない発報は、先に片付けるかSilenceする
-3. **Stage 2**：次の2つを済ませてから、`t3_alert_triage_stage2_enabled: true`
-   - GitHubのruleset `protect-main`を、「PR必須、承認0件、bypassなし」にする（下の「`protect-main`の設定」）。下のトークンは持ち主本人として動くので、bypass listに持ち主や管理者ロールを入れると、トークンのpushも通るおそれがある。承認は0件なので、トークンで自分のPRをマージできる（マージの禁止は指示だけで守っている）
-   - `TomayGo/homelab`だけを対象にしたFine-grained PAT（`Contents`と`Pull requests`がRead and write、`Metadata`がRead。`Workflows`は付けない）を発行し、`t3`のシェルで登録する
+2. **Stage 0/1**（Phase 1）：`t3_alert_triage_dry_run: false`、`t3_alert_triage_stage2_enabled: false`（上のCodex手動スレッドの確認が済んでから）。読み取り調査と自動`settle`まで。`gh`にトークンを入れなければ、pushはできない。Dry-Runの記録は引き継がないので、切り替えた直後に、そのとき発報中のグループが起票される（同時1本、1時間に3本、24時間に8本まで）。残したくない発報は、先に片付けるかSilenceする
+3. **Stage 2**（Phase 2、既定）：`t3_alert_triage_stage2_enabled: true`。適用前に次の2点を確認する。
+   - `protect-main` にパターン A（PR 必須、承認 0 件、bypass なし）を適用済み。PAT でも自分の PR をマージできるため、マージ禁止はエージェントへの指示で運用する。
+   - `TomayGo/homelab`だけを対象にしたFine-grained PAT（`Contents`と`Pull requests`がRead and write、`Metadata`がRead。`Workflows`は付けない）で bastion の `t3` ユーザーが認証済み。初回は次の手順で登録する。
 
      ```sh
      read -rs T && printf '%s\n' "$T" | gh auth login --with-token; unset T
