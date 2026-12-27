@@ -224,7 +224,7 @@ systemctl --user -M t3@ stop t3code.service app-t3code-agents.slice
 # 1. PVE ストレージ local-stage の追加（クラスタで1回だけ）
 pvesm add dir local-stage --path /var/lib/vz-stage --content backup --prune-backups keep-last=1 --shared 0
 
-# 2. 定期ジョブ backup-every3d の設定（新規作成時。既存ジョブの切り替えは pvesh set /cluster/backup/backup-every3d --vmid 101,103,106,110,500 --comment ...）
+# 2. 定期ジョブ backup-every3d の設定（新規作成時）
 pvesh create /cluster/backup --id backup-every3d --schedule '*-*-1/3 10:00' \
   --storage local-stage --vmid 101,103,106,110,500 --mode snapshot --compress zstd \
   --prune-backups keep-last=1 --script /usr/local/sbin/vzdump-gdrive-hook.sh \
@@ -234,6 +234,8 @@ pvesh create /cluster/backup --id backup-every3d --schedule '*-*-1/3 10:00' \
 
 - 対象：101 dtv、103 ap、106 mc、110 bastion、500 discordbots。bastion以外はRepoからは戻せない（ドライバのビルド、SoftEther VPNとZeroTierの状態、ワールドや録画のデータなど）。bastionはRepoから作り直せるが、手で置いたage鍵、tofuのstateパスフレーズ、`tailscale up`の状態を戻せるよう、対象に入れている
 - 対象外：Talos VM（201〜203）。OpenTofuとArgo CDで作り直せるうえ、PVCはVMのディスクではないのでvzdumpに入らない。CT903（旧NetBox）は2026-10-09に削除した
+- 同じVMIDでゲストを作り直した後は、`pvesh get /cluster/backup/backup-every3d`で対象一覧を上記と照合する。ほかに変更がなく対象から漏れている場合は、`pvesh set /cluster/backup/backup-every3d --vmid 101,103,106,110,500`で戻す。移行前の成功時刻が残るため、復元後に作成したアーカイブの転送と検証まで確認する。
+- 定期対象を変更するときは、`k8s/apps/kube-prometheus-stack/values.yaml`の`VzdumpGdriveStale`のVMID一覧も更新する。移行用の一時ゲストは含めない。
 - 日付が1、4、7、…、31日の10時に取る。31日のある月は、31日と翌月1日が続けて実行される
 - ローカル（`local-stage`）には直近1世代が残るため、通常のリストアはPVEのGUIからローカルNVMe速度でそのまま戻せる。HA対象の`vm:106`が別ノードへ移動した場合、旧ノードに残ったアップロード済みローカル世代は`pve-gdrive-upload.sh`が自動で掃除する
 - `/var/lib/vz-stage/dump`は`0700 root`（平文のアーカイブをroot以外に読ませない）。非特権CT（500 discordbots）のvzdumpは`tar`を`lxc-usernsexec`（UID 100000〜）で動かすので、一時ディレクトリは`/etc/vzdump.conf`の`tmpdir: /var/tmp`で`dump/`の外に出す（ロール`pve_gdrive_backup`が設定する）

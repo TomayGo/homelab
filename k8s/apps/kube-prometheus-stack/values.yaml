@@ -173,11 +173,7 @@ additionalPrometheusRulesMap:
           summary: 'VM/CT {{ $labels.vmid }} の Google Drive バックアップが 4 日以上成功していない'
           description: '/etc/pve/jobs.cfg の backup-every3d と各ノードの pve-gdrive-upload.service の状態・OAuth トークンを確認する'
         expr: |
-          (
-            (time() - max by(vmid) (pve_vzdump_gdrive_last_success_timestamp_seconds)) > 367200
-            and on() (max(pve_vzdump_gdrive_configured) == 1)
-          )
-          or
+          # 定期対象から、過去102時間にいずれかのノードで成功したVMIDを除く。未取得のVMIDは残す。
           (
             (
               (
@@ -189,7 +185,7 @@ additionalPrometheusRulesMap:
               )
               and on() (max(pve_vzdump_gdrive_configured) == 1)
             )
-            unless on(vmid) pve_vzdump_gdrive_last_success_timestamp_seconds
+            unless on(vmid) (pve_vzdump_gdrive_last_success_timestamp_seconds >= time() - 367200)
           )
         for: 2h
         labels:
