@@ -144,6 +144,45 @@
         group: root
         mode: "0644"
 
+# 本体だけを導入済みの環境にも追加できるよう、.installed とは別に Codex が探すパスを確認する。
+- name: Check for the Codex code mode host
+  ansible.builtin.stat:
+    path: "{{ t3_alert_triage_dir }}/codex-{{ t3_alert_triage_codex_version }}/codex-code-mode-host"
+    follow: true
+    get_checksum: false
+  register: t3_alert_triage_codex_code_mode_host
+
+- name: Install the Codex code mode host
+  when: not t3_alert_triage_codex_code_mode_host.stat.exists and not ansible_check_mode
+  vars:
+    t3_alert_triage_host_binary: codex-code-mode-host-x86_64-unknown-linux-musl
+    t3_alert_triage_host_archive: "{{ t3_alert_triage_dir }}/cache/codex-code-mode-host-{{ t3_alert_triage_codex_version }}-linux-x64.tar.gz"
+    t3_alert_triage_codex_dir: "{{ t3_alert_triage_dir }}/codex-{{ t3_alert_triage_codex_version }}"
+  block:
+    - name: Download the Codex code mode host
+      ansible.builtin.get_url:
+        url: "https://github.com/openai/codex/releases/download/rust-v{{ t3_alert_triage_codex_version }}/{{ t3_alert_triage_host_binary }}.tar.gz"
+        dest: "{{ t3_alert_triage_host_archive }}"
+        checksum: "sha256:{{ t3_alert_triage_codex_code_mode_host_sha256 }}"
+        owner: root
+        group: root
+        mode: "0644"
+
+    - name: Unpack the Codex code mode host
+      ansible.builtin.unarchive:
+        src: "{{ t3_alert_triage_host_archive }}"
+        dest: "{{ t3_alert_triage_codex_dir }}"
+        remote_src: true
+        owner: root
+        group: root
+        mode: "0755"
+
+    - name: Link the code mode host next to Codex
+      ansible.builtin.file:
+        src: "{{ t3_alert_triage_host_binary }}"
+        dest: "{{ t3_alert_triage_codex_dir }}/codex-code-mode-host"
+        state: link
+
 # check mode ではダウンロードしないので、入れる予定を表示する
 - name: Report instead of installing (check mode) the binaries
   ansible.builtin.debug:
@@ -153,6 +192,7 @@
   loop:
     - { name: "t3 {{ t3_alert_triage_t3_version }}", installed: "{{ t3_alert_triage_t3_marker.stat.exists }}" }
     - { name: "codex {{ t3_alert_triage_codex_version }}", installed: "{{ t3_alert_triage_codex_marker.stat.exists }}" }
+    - { name: "codex-code-mode-host {{ t3_alert_triage_codex_version }}", installed: "{{ t3_alert_triage_codex_code_mode_host.stat.exists }}" }
 
 - name: Symlinks in /usr/local/bin
   ansible.builtin.file:
