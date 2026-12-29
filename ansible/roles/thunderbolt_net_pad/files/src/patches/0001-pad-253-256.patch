@@ -1,6 +1,6 @@
 net: thunderbolt: pad 253..256 byte Tx frames to 260 bytes
 
-Applied by DKMS (PATCH[0]) to the unmodified Proxmox-7.0-20261116 main.c.
+Applied by DKMS (PATCH[0]) to the Proxmox 7.0.14-37 main.c.
 License: GPL-2.0, same as the driver.
 
 --- a/main.c
@@ -71,7 +71,7 @@ License: GPL-2.0, same as the driver.
  static void tbnet_free_buffers(struct tbnet_ring *ring)
  {
  	unsigned int i;
-@@ -1214,6 +1259,7 @@
+@@ -1215,6 +1260,7 @@
  	hdr->frame_id = cpu_to_le16(frame_id);
  
  	frames[frame_index]->frame.size = data_len + sizeof(*hdr);
