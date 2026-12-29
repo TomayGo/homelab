@@ -27,6 +27,13 @@ iac_tools_venv_packages:
 
 # ansible.cfg の collections_path の 2 番目。内容は ansible/requirements.yml
 iac_tools_collections_path: /usr/share/ansible/collections
+# Git から導入しても collection list は galaxy.yml の名前とリリース番号を返す。CI で照合する。
+iac_tools_collection_versions:
+  community.sops: "2.5.2"
+  community.proxmox: "2.1.0"
+  community.general: "13.5.2"
+  ansible.posix: "2.2.2"
+  community.library_inventory_filtering_v1: "1.1.5"
 
 # 単体バイナリ。/opt/iac-tools/<名前>-<版>/ に置き、/usr/local/bin/<名前> から symlink する
 # 版と SHA256 は、各リリースのチェックサムファイルの値（SHA256 は取得するファイル、つまり下の url のものと同じ）

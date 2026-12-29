@@ -108,9 +108,25 @@ jobs:
           python-version: ${{ env.PYTHON_VERSION }}
       - run: pip install "ansible-core==${ANSIBLE_CORE_VERSION}" "ansible-lint==${ANSIBLE_LINT_VERSION}"
       # ansible.cfg の collections_path と同じ場所に入れる
-      - run: ansible-galaxy collection install -r requirements.yml -p collections
+      - run: git --version
+      - run: ansible-galaxy collection install --offline --no-deps -r requirements.yml -p collections
+      - name: Check bastion collection versions
+        run: |
+          python - <<'PY'
+          import json
+          from pathlib import Path
+          import yaml
+
+          expected = yaml.safe_load(Path("roles/iac_tools/defaults/main.yml").read_text())["iac_tools_collection_versions"]
+          installed = {}
+          for path in Path("collections/ansible_collections").glob("*/*/MANIFEST.json"):
+              info = json.loads(path.read_text())["collection_info"]
+              installed[info["namespace"] + "." + info["name"]] = info["version"]
+          if installed != expected:
+              raise SystemExit(f"{installed=} {expected=}")
+          PY
       # playbook の syntax-check も ansible-lint が流す。*.sops.yaml は復号しない（age 鍵が無くても通る）
-      - run: ansible-lint
+      - run: ansible-lint --offline
 
   tofu:
     name: tofu fmt

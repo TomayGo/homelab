@@ -90,19 +90,20 @@
 - name: Ansible collections to install
   ansible.builtin.set_fact:
     iac_tools_collections_stale: >-
-      {%- set wanted = (lookup('ansible.builtin.file', playbook_dir ~ '/../requirements.yml') | from_yaml).collections -%}
       {%- set listed = ((iac_tools_collection_list.stdout | default('')) | from_json) if ((iac_tools_collection_list.stdout | default('')) | trim | length > 0) else {} -%}
-      {%- set installed = listed.values() | list | combine -%}
+      {%- set installed = listed.get(iac_tools_collections_path ~ '/ansible_collections', {}) -%}
       {%- set ns = namespace(names=[]) -%}
-      {%- for c in wanted -%}
-      {%- if installed.get(c.name, {}).get('version', '') != c.version -%}
-      {%- set ns.names = ns.names + [c.name ~ ' ' ~ c.version] -%}
+      {%- for name, version in iac_tools_collection_versions.items() -%}
+      {%- if installed.get(name, {}).get('version', '') != version -%}
+      {%- set ns.names = ns.names + [name ~ ' ' ~ version] -%}
       {%- endif -%}
       {%- endfor -%}
       {{ ns.names }}
 
 - name: Install Ansible collections
-  ansible.builtin.command: ansible-galaxy collection install -r {{ playbook_dir }}/../requirements.yml -p {{ iac_tools_collections_path }}
+  ansible.builtin.command: >-
+    ansible-galaxy collection install --offline --no-deps --force
+    -r {{ playbook_dir }}/../requirements.yml -p {{ iac_tools_collections_path }}
   changed_when: true
   when: iac_tools_collections_stale | length > 0 and not ansible_check_mode
 
