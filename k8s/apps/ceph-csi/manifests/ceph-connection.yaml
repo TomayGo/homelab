@@ -18,6 +18,14 @@ spec:
   cephConnectionRef:
     name: pve-ceph
 ---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: ceph-csi-images
+  namespace: ceph-csi-operator-system
+data:
+  plugin: quay.io/cephcsi/cephcsi:v3.17.2
+---
 apiVersion: csi.ceph.io/v1
 kind: Driver
 metadata:
@@ -25,6 +33,8 @@ metadata:
   namespace: ceph-csi-operator-system
 # operator が controller の Deployment と node の DaemonSet に反映する
 spec:
+  imageSet:
+    name: ceph-csi-images
   controllerPlugin:
     resources:
       plugin:
