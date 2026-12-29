@@ -1,9 +1,23 @@
+# Galaxy 停止中の一時回避。復旧後はこの変更を revert し、先頭 4 件を名前とタグで指定する。
+# SHA 更新時は roles/iac_tools/defaults/main.yml のリリース番号も更新する。
 collections:
-  - name: community.sops
-    version: 2.5.2
-  - name: community.proxmox
-    version: 2.1.0
-  - name: community.general
-    version: 13.5.2
-  - name: ansible.posix
-    version: 2.2.2
+  # community.sops 2.5.2
+  - name: https://github.com/ansible-collections/community.sops.git
+    type: git
+    version: 1fafe5529a53e5900db9995b5b5ef60fd944d9b7
+  # community.proxmox 2.1.0
+  - name: https://github.com/ansible-collections/community.proxmox.git
+    type: git
+    version: db51fb20d0188635f8a411e28acbdf87d08d0def
+  # community.general 13.5.2
+  - name: https://github.com/ansible-collections/community.general.git
+    type: git
+    version: f48609fcd539cb4dbecddbaaec4f3e1bcca86225
+  # ansible.posix 2.2.2
+  - name: https://github.com/ansible-collections/ansible.posix.git
+    type: git
+    version: e98d9a0756458be1ac710988498000973889075c
+  # community.library_inventory_filtering_v1 1.1.5（community.general が >=1.0.0 を要求）
+  - name: https://github.com/ansible-collections/community.library_inventory_filtering.git
+    type: git
+    version: 5f70dd8678885157cb186e8b64382a30cab3e12f
