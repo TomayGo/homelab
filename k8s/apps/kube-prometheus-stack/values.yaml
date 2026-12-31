@@ -450,6 +450,23 @@ additionalPrometheusRulesMap:
     # mgr が切り替わってもアラートが続くように instance を落とす
     - name: ceph
       rules:
+      # mgr の rbd_support が応答しなくても OSD の slow ops は増えないことがある。
+      # 通常の削除が連続しても発報しないよう、同じ PV が Released のままかを見る。
+      - alert: CephRbdReclaimStalled
+        annotations:
+          summary: 'RBD の PV {{ $labels.persistentvolume }} が 10 分以上 Released のまま'
+          description: |
+            Delete ポリシーの PV の回収が遅れている。PV のイベント、CSI controller の再起動、
+            ceph tell mgr dump_ops_in_flight の順に確認する（docs/ceph-rbd-reclaim.md）。
+        expr: |
+          max by (persistentvolume) (
+            (kube_persistentvolume_status_phase{job="kube-state-metrics",phase="Released"} == 1)
+            and on (persistentvolume)
+            kube_persistentvolume_info{job="kube-state-metrics",storageclass="ceph-rbd",reclaim_policy="Delete"}
+          )
+        for: 10m
+        labels:
+          severity: warning
       # 7-22 は USB4 の gray failure で cluster_network が詰まり、IO が 11 分止まった
       - alert: CephOsdSlowOps
         annotations:
