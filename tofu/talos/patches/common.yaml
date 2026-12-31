@@ -20,7 +20,9 @@ cluster:
   controllerManager:
     extraArgs:
       node-monitor-period: 2s
-      node-monitor-grace-period: 16s
+      # Lease の watch が止まっても HTTP/2 の切断検知（idle 30 秒 + ping 15 秒）と
+      # watch の再接続を待てるようにする。実障害の検知も従来より 44 秒遅くなる。
+      node-monitor-grace-period: 60s
     # memory は 2026-11 の 7 日間の p95（130Mi）× 1.1。既定は 256Mi
     resources:
       requests:
