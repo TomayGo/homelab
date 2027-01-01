@@ -1,8 +1,21 @@
+- name: Debian の APT ソースファイルの有無を確認する
+  ansible.builtin.stat:
+    path: /etc/apt/sources.list.d/debian.sources
+  register: solix_exporter_debian_sources
+
+- name: Intel ファームウェアの取得に必要な non-free-firmware を有効にする
+  ansible.builtin.replace:
+    path: /etc/apt/sources.list.d/debian.sources
+    regexp: '^(Components:(?:(?!\bnon-free-firmware\b).)*)$'
+    replace: '\1 non-free-firmware'
+  register: solix_exporter_debian_sources_updated
+  when: solix_exporter_debian_sources.stat.exists
+
 # genericcloud の cloud カーネルには btusb がない場合がある。通常カーネルも導入する
 - name: Bluetooth と収集に必要なパッケージを導入する
   ansible.builtin.apt:
     update_cache: true
-    cache_valid_time: 3600
+    cache_valid_time: "{{ 0 if solix_exporter_debian_sources_updated.changed else 3600 }}"
     name:
       - linux-image-amd64
       - bluez
