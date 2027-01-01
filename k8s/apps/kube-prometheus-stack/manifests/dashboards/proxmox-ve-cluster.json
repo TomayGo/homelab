@@ -3862,13 +3862,33 @@
       "gridPos": {
         "x": 0,
         "y": 112,
-        "w": 4,
-        "h": 4
+        "w": 5,
+        "h": 5
       },
       "fieldConfig": {
         "defaults": {
           "unit": "percentunit",
-          "noValue": "No data"
+          "noValue": "No data",
+          "color": {
+            "mode": "thresholds"
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "red",
+                "value": null
+              },
+              {
+                "color": "orange",
+                "value": 0.15000000000000002
+              },
+              {
+                "color": "green",
+                "value": 0.30000000000000004
+              }
+            ]
+          }
         },
         "overrides": []
       },
@@ -3882,7 +3902,7 @@
         },
         "textMode": "value",
         "graphMode": "none",
-        "colorMode": "none"
+        "colorMode": "value"
       },
       "targets": [
         {
@@ -3890,7 +3910,7 @@
             "type": "prometheus",
             "uid": "P8D9ADF90DB2E3ECF"
           },
-          "expr": "solix_battery_charge_ratio and on(job, instance, device) (solix_telemetry_valid == 1)",
+          "expr": "solix_battery_charge_ratio{job=\"solix-ble-exporter\"} and on(job, instance, device) (solix_telemetry_valid{job=\"solix-ble-exporter\"} == 1)",
           "legendFormat": "",
           "instant": true,
           "range": false,
@@ -3900,21 +3920,21 @@
     },
     {
       "type": "stat",
-      "title": "残り時間",
+      "title": "残り時間（実機・Prometheus 平滑推測）",
       "id": 50,
       "datasource": {
         "type": "prometheus",
         "uid": "P8D9ADF90DB2E3ECF"
       },
       "gridPos": {
-        "x": 4,
+        "x": 5,
         "y": 112,
-        "w": 4,
-        "h": 4
+        "w": 7,
+        "h": 5
       },
       "fieldConfig": {
         "defaults": {
-          "unit": "s",
+          "unit": "dtdurations",
           "noValue": "No data"
         },
         "overrides": []
@@ -3923,13 +3943,14 @@
         "reduceOptions": {
           "values": false,
           "calcs": [
-            "last"
+            "lastNotNull"
           ],
           "fields": ""
         },
         "textMode": "value_and_name",
         "graphMode": "none",
-        "colorMode": "none"
+        "colorMode": "none",
+        "orientation": "horizontal"
       },
       "targets": [
         {
@@ -3937,31 +3958,53 @@
             "type": "prometheus",
             "uid": "P8D9ADF90DB2E3ECF"
           },
-          "expr": "solix_remaining_time_seconds and on(job, instance, device) (solix_telemetry_valid == 1)",
-          "legendFormat": "{{mode}}",
+          "expr": "solix_remaining_time_seconds{job=\"solix-ble-exporter\"} and on(job, instance, device) (solix_telemetry_valid{job=\"solix-ble-exporter\"} == 1)",
+          "legendFormat": "実機 ({{mode}})",
           "instant": true,
           "range": false,
           "refId": "A"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "P8D9ADF90DB2E3ECF"
+          },
+          "expr": "avg_over_time(solix_remaining_time_seconds{job=\"solix-ble-exporter\"}[15m]) and on(job, instance, device) (solix_telemetry_valid{job=\"solix-ble-exporter\"} == 1)",
+          "legendFormat": "15m平均 ({{mode}})",
+          "instant": true,
+          "range": false,
+          "refId": "B"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "P8D9ADF90DB2E3ECF"
+          },
+          "expr": "clamp_max(solix_battery_charge_ratio{job=\"solix-ble-exporter\"} / (-deriv(solix_battery_charge_ratio{job=\"solix-ble-exporter\"}[30m])), 604800) and on(job, instance, device) (deriv(solix_battery_charge_ratio{job=\"solix-ble-exporter\"}[30m]) < -1e-6) and on(job, instance, device) (solix_telemetry_valid{job=\"solix-ble-exporter\"} == 1)",
+          "legendFormat": "実測ペース(30m)",
+          "instant": true,
+          "range": false,
+          "refId": "C"
         }
       ]
     },
     {
       "type": "stat",
-      "title": "機器温度",
-      "id": 51,
+      "title": "AC 出力",
+      "id": 53,
       "datasource": {
         "type": "prometheus",
         "uid": "P8D9ADF90DB2E3ECF"
       },
       "gridPos": {
-        "x": 8,
+        "x": 12,
         "y": 112,
         "w": 4,
-        "h": 4
+        "h": 5
       },
       "fieldConfig": {
         "defaults": {
-          "unit": "celsius",
+          "unit": "watt",
           "noValue": "No data"
         },
         "overrides": []
@@ -3984,7 +4027,7 @@
             "type": "prometheus",
             "uid": "P8D9ADF90DB2E3ECF"
           },
-          "expr": "solix_device_temperature_celsius and on(job, instance, device) (solix_telemetry_valid == 1)",
+          "expr": "solix_output_power_watts{job=\"solix-ble-exporter\",port=\"ac\"} and on(job, instance, device) (solix_telemetry_valid{job=\"solix-ble-exporter\"} == 1)",
           "legendFormat": "",
           "instant": true,
           "range": false,
@@ -4001,57 +4044,10 @@
         "uid": "P8D9ADF90DB2E3ECF"
       },
       "gridPos": {
-        "x": 12,
-        "y": 112,
-        "w": 4,
-        "h": 4
-      },
-      "fieldConfig": {
-        "defaults": {
-          "unit": "watt",
-          "noValue": "No data"
-        },
-        "overrides": []
-      },
-      "options": {
-        "reduceOptions": {
-          "values": false,
-          "calcs": [
-            "last"
-          ],
-          "fields": ""
-        },
-        "textMode": "value",
-        "graphMode": "none",
-        "colorMode": "none"
-      },
-      "targets": [
-        {
-          "datasource": {
-            "type": "prometheus",
-            "uid": "P8D9ADF90DB2E3ECF"
-          },
-          "expr": "solix_input_power_watts{source=\"ac\"} and on(job, instance, device) (solix_telemetry_valid == 1)",
-          "legendFormat": "",
-          "instant": true,
-          "range": false,
-          "refId": "A"
-        }
-      ]
-    },
-    {
-      "type": "stat",
-      "title": "AC 出力",
-      "id": 53,
-      "datasource": {
-        "type": "prometheus",
-        "uid": "P8D9ADF90DB2E3ECF"
-      },
-      "gridPos": {
         "x": 16,
         "y": 112,
         "w": 4,
-        "h": 4
+        "h": 5
       },
       "fieldConfig": {
         "defaults": {
@@ -4078,7 +4074,7 @@
             "type": "prometheus",
             "uid": "P8D9ADF90DB2E3ECF"
           },
-          "expr": "solix_output_power_watts{port=\"ac\"} and on(job, instance, device) (solix_telemetry_valid == 1)",
+          "expr": "solix_input_power_watts{job=\"solix-ble-exporter\",source=\"ac\"} and on(job, instance, device) (solix_telemetry_valid{job=\"solix-ble-exporter\"} == 1)",
           "legendFormat": "",
           "instant": true,
           "range": false,
@@ -4088,8 +4084,8 @@
     },
     {
       "type": "stat",
-      "title": "充電元",
-      "id": 54,
+      "title": "機器温度",
+      "id": 51,
       "datasource": {
         "type": "prometheus",
         "uid": "P8D9ADF90DB2E3ECF"
@@ -4098,72 +4094,32 @@
         "x": 20,
         "y": 112,
         "w": 4,
-        "h": 4
+        "h": 5
       },
       "fieldConfig": {
         "defaults": {
-          "unit": "none",
-          "noValue": "No data"
-        },
-        "overrides": []
-      },
-      "options": {
-        "reduceOptions": {
-          "values": false,
-          "calcs": [
-            "last"
-          ],
-          "fields": ""
-        },
-        "textMode": "name",
-        "graphMode": "none",
-        "colorMode": "none"
-      },
-      "targets": [
-        {
-          "datasource": {
-            "type": "prometheus",
-            "uid": "P8D9ADF90DB2E3ECF"
-          },
-          "expr": "solix_charge_source == 1 and on(job, instance, device) (solix_telemetry_valid == 1)",
-          "legendFormat": "{{source}}",
-          "instant": true,
-          "range": false,
-          "refId": "A"
-        }
-      ]
-    },
-    {
-      "type": "stat",
-      "title": "BLE 接続",
-      "id": 55,
-      "datasource": {
-        "type": "prometheus",
-        "uid": "P8D9ADF90DB2E3ECF"
-      },
-      "gridPos": {
-        "x": 0,
-        "y": 116,
-        "w": 4,
-        "h": 4
-      },
-      "fieldConfig": {
-        "defaults": {
-          "unit": "none",
+          "unit": "celsius",
           "noValue": "No data",
-          "mappings": [
-            {
-              "type": "value",
-              "options": {
-                "0": {
-                  "text": "切断"
-                },
-                "1": {
-                  "text": "接続"
-                }
+          "color": {
+            "mode": "thresholds"
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "orange",
+                "value": 45
+              },
+              {
+                "color": "red",
+                "value": 55
               }
-            }
-          ]
+            ]
+          }
         },
         "overrides": []
       },
@@ -4177,7 +4133,7 @@
         },
         "textMode": "value",
         "graphMode": "none",
-        "colorMode": "none"
+        "colorMode": "value"
       },
       "targets": [
         {
@@ -4185,288 +4141,13 @@
             "type": "prometheus",
             "uid": "P8D9ADF90DB2E3ECF"
           },
-          "expr": "solix_ble_connected",
+          "expr": "solix_device_temperature_celsius{job=\"solix-ble-exporter\"} and on(job, instance, device) (solix_telemetry_valid{job=\"solix-ble-exporter\"} == 1)",
           "legendFormat": "",
           "instant": true,
           "range": false,
           "refId": "A"
         }
       ]
-    },
-    {
-      "type": "stat",
-      "title": "最終取得からの経過",
-      "id": 56,
-      "datasource": {
-        "type": "prometheus",
-        "uid": "P8D9ADF90DB2E3ECF"
-      },
-      "gridPos": {
-        "x": 4,
-        "y": 116,
-        "w": 4,
-        "h": 4
-      },
-      "fieldConfig": {
-        "defaults": {
-          "unit": "s",
-          "noValue": "No data"
-        },
-        "overrides": []
-      },
-      "options": {
-        "reduceOptions": {
-          "values": false,
-          "calcs": [
-            "last"
-          ],
-          "fields": ""
-        },
-        "textMode": "value",
-        "graphMode": "none",
-        "colorMode": "none"
-      },
-      "targets": [
-        {
-          "datasource": {
-            "type": "prometheus",
-            "uid": "P8D9ADF90DB2E3ECF"
-          },
-          "expr": "time() - (solix_last_success_timestamp_seconds > 0)",
-          "legendFormat": "",
-          "instant": true,
-          "range": false,
-          "refId": "A"
-        }
-      ]
-    },
-    {
-      "type": "stat",
-      "title": "物理ボタン承認",
-      "id": 57,
-      "datasource": {
-        "type": "prometheus",
-        "uid": "P8D9ADF90DB2E3ECF"
-      },
-      "gridPos": {
-        "x": 8,
-        "y": 116,
-        "w": 4,
-        "h": 4
-      },
-      "fieldConfig": {
-        "defaults": {
-          "unit": "none",
-          "noValue": "No data",
-          "mappings": [
-            {
-              "type": "value",
-              "options": {
-                "0": {
-                  "text": "不要"
-                },
-                "1": {
-                  "text": "承認待ち"
-                }
-              }
-            }
-          ]
-        },
-        "overrides": []
-      },
-      "options": {
-        "reduceOptions": {
-          "values": false,
-          "calcs": [
-            "last"
-          ],
-          "fields": ""
-        },
-        "textMode": "value",
-        "graphMode": "none",
-        "colorMode": "none"
-      },
-      "targets": [
-        {
-          "datasource": {
-            "type": "prometheus",
-            "uid": "P8D9ADF90DB2E3ECF"
-          },
-          "expr": "solix_pairing_required",
-          "legendFormat": "",
-          "instant": true,
-          "range": false,
-          "refId": "A"
-        }
-      ]
-    },
-    {
-      "type": "stat",
-      "title": "AC 出力状態",
-      "id": 58,
-      "datasource": {
-        "type": "prometheus",
-        "uid": "P8D9ADF90DB2E3ECF"
-      },
-      "gridPos": {
-        "x": 12,
-        "y": 116,
-        "w": 4,
-        "h": 4
-      },
-      "fieldConfig": {
-        "defaults": {
-          "unit": "none",
-          "noValue": "No data",
-          "mappings": [
-            {
-              "type": "value",
-              "options": {
-                "0": {
-                  "text": "OFF"
-                },
-                "1": {
-                  "text": "ON"
-                }
-              }
-            }
-          ]
-        },
-        "overrides": []
-      },
-      "options": {
-        "reduceOptions": {
-          "values": false,
-          "calcs": [
-            "last"
-          ],
-          "fields": ""
-        },
-        "textMode": "value",
-        "graphMode": "none",
-        "colorMode": "none"
-      },
-      "targets": [
-        {
-          "datasource": {
-            "type": "prometheus",
-            "uid": "P8D9ADF90DB2E3ECF"
-          },
-          "expr": "solix_output_enabled{port=\"ac\"} and on(job, instance, device) (solix_telemetry_valid == 1)",
-          "legendFormat": "",
-          "instant": true,
-          "range": false,
-          "refId": "A"
-        }
-      ]
-    },
-    {
-      "type": "stat",
-      "title": "DC 出力状態",
-      "id": 59,
-      "datasource": {
-        "type": "prometheus",
-        "uid": "P8D9ADF90DB2E3ECF"
-      },
-      "gridPos": {
-        "x": 16,
-        "y": 116,
-        "w": 4,
-        "h": 4
-      },
-      "fieldConfig": {
-        "defaults": {
-          "unit": "none",
-          "noValue": "No data",
-          "mappings": [
-            {
-              "type": "value",
-              "options": {
-                "0": {
-                  "text": "OFF"
-                },
-                "1": {
-                  "text": "ON"
-                }
-              }
-            }
-          ]
-        },
-        "overrides": []
-      },
-      "options": {
-        "reduceOptions": {
-          "values": false,
-          "calcs": [
-            "last"
-          ],
-          "fields": ""
-        },
-        "textMode": "value",
-        "graphMode": "none",
-        "colorMode": "none"
-      },
-      "targets": [
-        {
-          "datasource": {
-            "type": "prometheus",
-            "uid": "P8D9ADF90DB2E3ECF"
-          },
-          "expr": "solix_output_enabled{port=\"dc\"} and on(job, instance, device) (solix_telemetry_valid == 1)",
-          "legendFormat": "",
-          "instant": true,
-          "range": false,
-          "refId": "A"
-        }
-      ]
-    },
-    {
-      "type": "stat",
-      "title": "USB 出力",
-      "id": 60,
-      "datasource": {
-        "type": "prometheus",
-        "uid": "P8D9ADF90DB2E3ECF"
-      },
-      "gridPos": {
-        "x": 20,
-        "y": 116,
-        "w": 4,
-        "h": 4
-      },
-      "fieldConfig": {
-        "defaults": {
-          "unit": "watt",
-          "noValue": "No data"
-        },
-        "overrides": []
-      },
-      "options": {
-        "reduceOptions": {
-          "values": false,
-          "calcs": [
-            "last"
-          ],
-          "fields": ""
-        },
-        "textMode": "value",
-        "graphMode": "none",
-        "colorMode": "none"
-      },
-      "targets": [
-        {
-          "datasource": {
-            "type": "prometheus",
-            "uid": "P8D9ADF90DB2E3ECF"
-          },
-          "expr": "solix_output_power_watts{port=\"usb\"} and on(job, instance, device) (solix_telemetry_valid == 1)",
-          "legendFormat": "",
-          "instant": true,
-          "range": false,
-          "refId": "A"
-        }
-      ],
-      "description": "USB は電力のみ取得可能。0 W でも OFF とは判定できません。"
     },
     {
       "type": "timeseries",
@@ -4478,7 +4159,7 @@
       },
       "gridPos": {
         "x": 0,
-        "y": 120,
+        "y": 117,
         "w": 12,
         "h": 8
       },
@@ -4497,7 +4178,8 @@
             },
             "axisCenteredZero": false
           },
-          "noValue": "No data"
+          "noValue": "No data",
+          "min": 0
         },
         "overrides": []
       },
@@ -4522,7 +4204,7 @@
             "type": "prometheus",
             "uid": "P8D9ADF90DB2E3ECF"
           },
-          "expr": "solix_input_power_watts{source=\"ac\"} and on(job, instance, device) (solix_telemetry_valid == 1)",
+          "expr": "solix_input_power_watts{job=\"solix-ble-exporter\",source=\"ac\"} and on(job, instance, device) (solix_telemetry_valid{job=\"solix-ble-exporter\"} == 1)",
           "legendFormat": "AC 入力",
           "refId": "A"
         },
@@ -4531,8 +4213,8 @@
             "type": "prometheus",
             "uid": "P8D9ADF90DB2E3ECF"
           },
-          "expr": "solix_output_power_watts{port=~\"ac|dc|usb\"} and on(job, instance, device) (solix_telemetry_valid == 1)",
-          "legendFormat": "{{port}} 出力",
+          "expr": "solix_output_power_watts{job=\"solix-ble-exporter\",port=\"ac\"} and on(job, instance, device) (solix_telemetry_valid{job=\"solix-ble-exporter\"} == 1)",
+          "legendFormat": "AC 出力",
           "refId": "B"
         },
         {
@@ -4540,9 +4222,18 @@
             "type": "prometheus",
             "uid": "P8D9ADF90DB2E3ECF"
           },
-          "expr": "solix_output_power_watts{port=\"total\"} and on(job, instance, device) (solix_telemetry_valid == 1)",
-          "legendFormat": "合計出力",
+          "expr": "solix_output_power_watts{job=\"solix-ble-exporter\",port=\"dc\"} and on(job, instance, device) (solix_telemetry_valid{job=\"solix-ble-exporter\"} == 1)",
+          "legendFormat": "DC 出力",
           "refId": "C"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "P8D9ADF90DB2E3ECF"
+          },
+          "expr": "solix_output_power_watts{job=\"solix-ble-exporter\",port=\"usb\"} and on(job, instance, device) (solix_telemetry_valid{job=\"solix-ble-exporter\"} == 1)",
+          "legendFormat": "USB 出力",
+          "refId": "D"
         }
       ]
     },
@@ -4556,7 +4247,7 @@
       },
       "gridPos": {
         "x": 12,
-        "y": 120,
+        "y": 117,
         "w": 12,
         "h": 8
       },
@@ -4573,11 +4264,25 @@
               "mode": "none",
               "group": "A"
             },
-            "axisCenteredZero": false
+            "axisCenteredZero": false,
+            "axisPlacement": "left"
           },
-          "noValue": "No data"
+          "noValue": "No data",
+          "min": 0
         },
         "overrides": [
+          {
+            "matcher": {
+              "id": "byFrameRefID",
+              "options": "A"
+            },
+            "properties": [
+              {
+                "id": "max",
+                "value": 1
+              }
+            ]
+          },
           {
             "matcher": {
               "id": "byFrameRefID",
@@ -4591,6 +4296,10 @@
               {
                 "id": "custom.axisPlacement",
                 "value": "right"
+              },
+              {
+                "id": "custom.axisSoftMax",
+                "value": 60
               }
             ]
           }
@@ -4617,7 +4326,7 @@
             "type": "prometheus",
             "uid": "P8D9ADF90DB2E3ECF"
           },
-          "expr": "solix_battery_charge_ratio and on(job, instance, device) (solix_telemetry_valid == 1)",
+          "expr": "solix_battery_charge_ratio{job=\"solix-ble-exporter\"} and on(job, instance, device) (solix_telemetry_valid{job=\"solix-ble-exporter\"} == 1)",
           "legendFormat": "残量",
           "refId": "A"
         },
@@ -4626,15 +4335,503 @@
             "type": "prometheus",
             "uid": "P8D9ADF90DB2E3ECF"
           },
-          "expr": "solix_device_temperature_celsius and on(job, instance, device) (solix_telemetry_valid == 1)",
+          "expr": "solix_device_temperature_celsius{job=\"solix-ble-exporter\"} and on(job, instance, device) (solix_telemetry_valid{job=\"solix-ble-exporter\"} == 1)",
           "legendFormat": "温度",
           "refId": "B"
         }
       ]
     },
     {
+      "type": "stat",
+      "title": "BLE",
+      "id": 55,
+      "datasource": {
+        "type": "prometheus",
+        "uid": "P8D9ADF90DB2E3ECF"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 125,
+        "w": 3,
+        "h": 3
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "none",
+          "noValue": "No data",
+          "mappings": [
+            {
+              "type": "value",
+              "options": {
+                "0": {
+                  "text": "切断",
+                  "color": "red"
+                },
+                "1": {
+                  "text": "接続",
+                  "color": "green"
+                }
+              }
+            }
+          ]
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "values": false,
+          "calcs": [
+            "last"
+          ],
+          "fields": ""
+        },
+        "textMode": "value",
+        "graphMode": "none",
+        "colorMode": "value"
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "P8D9ADF90DB2E3ECF"
+          },
+          "expr": "solix_ble_connected{job=\"solix-ble-exporter\"}",
+          "legendFormat": "",
+          "instant": true,
+          "range": false,
+          "refId": "A"
+        }
+      ]
+    },
+    {
+      "type": "stat",
+      "title": "鮮度",
+      "id": 56,
+      "datasource": {
+        "type": "prometheus",
+        "uid": "P8D9ADF90DB2E3ECF"
+      },
+      "gridPos": {
+        "x": 3,
+        "y": 125,
+        "w": 3,
+        "h": 3
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "s",
+          "noValue": "No data",
+          "color": {
+            "mode": "thresholds"
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "orange",
+                "value": 60.00000000000001
+              },
+              {
+                "color": "red",
+                "value": 90.00000000000001
+              }
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "values": false,
+          "calcs": [
+            "last"
+          ],
+          "fields": ""
+        },
+        "textMode": "value",
+        "graphMode": "none",
+        "colorMode": "value"
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "P8D9ADF90DB2E3ECF"
+          },
+          "expr": "time() - (solix_last_success_timestamp_seconds{job=\"solix-ble-exporter\"} > 0)",
+          "legendFormat": "",
+          "instant": true,
+          "range": false,
+          "refId": "A"
+        }
+      ]
+    },
+    {
+      "type": "stat",
+      "title": "充電元",
+      "id": 54,
+      "datasource": {
+        "type": "prometheus",
+        "uid": "P8D9ADF90DB2E3ECF"
+      },
+      "gridPos": {
+        "x": 6,
+        "y": 125,
+        "w": 3,
+        "h": 3
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "none",
+          "noValue": "No data"
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "values": false,
+          "calcs": [
+            "last"
+          ],
+          "fields": ""
+        },
+        "textMode": "name",
+        "graphMode": "none",
+        "colorMode": "none"
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "P8D9ADF90DB2E3ECF"
+          },
+          "expr": "solix_charge_source{job=\"solix-ble-exporter\",source=\"none\"} == 1 and on(job, instance, device) (solix_telemetry_valid{job=\"solix-ble-exporter\",source=\"none\"} == 1)",
+          "legendFormat": "none",
+          "instant": true,
+          "range": false,
+          "refId": "A"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "P8D9ADF90DB2E3ECF"
+          },
+          "expr": "solix_charge_source{job=\"solix-ble-exporter\",source=\"ac\"} == 1 and on(job, instance, device) (solix_telemetry_valid{job=\"solix-ble-exporter\",source=\"ac\"} == 1)",
+          "legendFormat": "AC",
+          "instant": true,
+          "range": false,
+          "refId": "B"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "P8D9ADF90DB2E3ECF"
+          },
+          "expr": "solix_charge_source{job=\"solix-ble-exporter\",source=\"dc_solar\"} == 1 and on(job, instance, device) (solix_telemetry_valid{job=\"solix-ble-exporter\",source=\"dc_solar\"} == 1)",
+          "legendFormat": "DC",
+          "instant": true,
+          "range": false,
+          "refId": "C"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "P8D9ADF90DB2E3ECF"
+          },
+          "expr": "solix_charge_source{job=\"solix-ble-exporter\",source=\"unknown\"} == 1 and on(job, instance, device) (solix_telemetry_valid{job=\"solix-ble-exporter\",source=\"unknown\"} == 1)",
+          "legendFormat": "unknown",
+          "instant": true,
+          "range": false,
+          "refId": "D"
+        }
+      ]
+    },
+    {
+      "type": "stat",
+      "title": "AC 出力",
+      "id": 58,
+      "datasource": {
+        "type": "prometheus",
+        "uid": "P8D9ADF90DB2E3ECF"
+      },
+      "gridPos": {
+        "x": 9,
+        "y": 125,
+        "w": 3,
+        "h": 3
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "none",
+          "noValue": "No data",
+          "mappings": [
+            {
+              "type": "value",
+              "options": {
+                "0": {
+                  "text": "OFF"
+                },
+                "1": {
+                  "text": "ON"
+                }
+              }
+            }
+          ]
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "values": false,
+          "calcs": [
+            "last"
+          ],
+          "fields": ""
+        },
+        "textMode": "value",
+        "graphMode": "none",
+        "colorMode": "none"
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "P8D9ADF90DB2E3ECF"
+          },
+          "expr": "solix_output_enabled{job=\"solix-ble-exporter\",port=\"ac\"} and on(job, instance, device) (solix_telemetry_valid{job=\"solix-ble-exporter\"} == 1)",
+          "legendFormat": "",
+          "instant": true,
+          "range": false,
+          "refId": "A"
+        }
+      ]
+    },
+    {
+      "type": "stat",
+      "title": "DC 出力",
+      "id": 59,
+      "datasource": {
+        "type": "prometheus",
+        "uid": "P8D9ADF90DB2E3ECF"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 125,
+        "w": 3,
+        "h": 3
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "none",
+          "noValue": "No data",
+          "mappings": [
+            {
+              "type": "value",
+              "options": {
+                "0": {
+                  "text": "OFF"
+                },
+                "1": {
+                  "text": "ON"
+                }
+              }
+            }
+          ]
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "values": false,
+          "calcs": [
+            "last"
+          ],
+          "fields": ""
+        },
+        "textMode": "value",
+        "graphMode": "none",
+        "colorMode": "none"
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "P8D9ADF90DB2E3ECF"
+          },
+          "expr": "solix_output_enabled{job=\"solix-ble-exporter\",port=\"dc\"} and on(job, instance, device) (solix_telemetry_valid{job=\"solix-ble-exporter\"} == 1)",
+          "legendFormat": "",
+          "instant": true,
+          "range": false,
+          "refId": "A"
+        }
+      ]
+    },
+    {
+      "type": "stat",
+      "title": "USB 出力",
+      "id": 60,
+      "datasource": {
+        "type": "prometheus",
+        "uid": "P8D9ADF90DB2E3ECF"
+      },
+      "gridPos": {
+        "x": 15,
+        "y": 125,
+        "w": 3,
+        "h": 3
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "watt",
+          "noValue": "No data"
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "values": false,
+          "calcs": [
+            "last"
+          ],
+          "fields": ""
+        },
+        "textMode": "value",
+        "graphMode": "none",
+        "colorMode": "none"
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "P8D9ADF90DB2E3ECF"
+          },
+          "expr": "solix_output_power_watts{job=\"solix-ble-exporter\",port=\"usb\"} and on(job, instance, device) (solix_telemetry_valid{job=\"solix-ble-exporter\"} == 1)",
+          "legendFormat": "",
+          "instant": true,
+          "range": false,
+          "refId": "A"
+        }
+      ],
+      "description": "USB は電力のみ取得可能。0 W でも OFF とは判定できません。"
+    },
+    {
+      "type": "stat",
+      "title": "再接続(24h)",
+      "id": 67,
+      "datasource": {
+        "type": "prometheus",
+        "uid": "P8D9ADF90DB2E3ECF"
+      },
+      "gridPos": {
+        "x": 18,
+        "y": 125,
+        "w": 3,
+        "h": 3
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "noValue": "No data",
+          "decimals": 0
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "values": false,
+          "calcs": [
+            "last"
+          ],
+          "fields": ""
+        },
+        "textMode": "value",
+        "graphMode": "none",
+        "colorMode": "none"
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "P8D9ADF90DB2E3ECF"
+          },
+          "expr": "round(increase(solix_ble_reconnects_total{job=\"solix-ble-exporter\"}[24h]))",
+          "legendFormat": "",
+          "instant": true,
+          "range": false,
+          "refId": "A"
+        }
+      ],
+      "description": "USB は電力のみ取得可能。0 W でも OFF とは判定できません。"
+    },
+    {
+      "type": "stat",
+      "title": "承認",
+      "id": 57,
+      "datasource": {
+        "type": "prometheus",
+        "uid": "P8D9ADF90DB2E3ECF"
+      },
+      "gridPos": {
+        "x": 21,
+        "y": 125,
+        "w": 3,
+        "h": 3
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "none",
+          "noValue": "No data",
+          "mappings": [
+            {
+              "type": "value",
+              "options": {
+                "0": {
+                  "text": "不要",
+                  "color": "text"
+                },
+                "1": {
+                  "text": "要承認",
+                  "color": "red"
+                }
+              }
+            }
+          ]
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "values": false,
+          "calcs": [
+            "last"
+          ],
+          "fields": ""
+        },
+        "textMode": "value",
+        "graphMode": "none",
+        "colorMode": "value"
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "P8D9ADF90DB2E3ECF"
+          },
+          "expr": "solix_pairing_required{job=\"solix-ble-exporter\"}",
+          "legendFormat": "",
+          "instant": true,
+          "range": false,
+          "refId": "A"
+        }
+      ]
+    },
+    {
       "type": "timeseries",
-      "title": "BLE 受信強度",
+      "title": "BLE 受信強度 (RSSI)",
       "id": 63,
       "datasource": {
         "type": "prometheus",
@@ -4643,8 +4840,8 @@
       "gridPos": {
         "x": 0,
         "y": 128,
-        "w": 6,
-        "h": 8
+        "w": 8,
+        "h": 6
       },
       "fieldConfig": {
         "defaults": {
@@ -4659,7 +4856,9 @@
               "mode": "none",
               "group": "A"
             },
-            "axisCenteredZero": false
+            "axisCenteredZero": false,
+            "axisSoftMin": -90,
+            "axisSoftMax": -30
           },
           "noValue": "No data"
         },
@@ -4686,7 +4885,7 @@
             "type": "prometheus",
             "uid": "P8D9ADF90DB2E3ECF"
           },
-          "expr": "solix_ble_rssi_dbm and on(job, instance, device) (solix_telemetry_valid == 1)",
+          "expr": "solix_ble_rssi_dbm{job=\"solix-ble-exporter\"} and on(job, instance, device) (solix_telemetry_valid{job=\"solix-ble-exporter\"} == 1)",
           "legendFormat": "RSSI",
           "refId": "A"
         }
@@ -4694,17 +4893,17 @@
     },
     {
       "type": "timeseries",
-      "title": "取得遅延",
+      "title": "取得遅延 (p95)",
       "id": 64,
       "datasource": {
         "type": "prometheus",
         "uid": "P8D9ADF90DB2E3ECF"
       },
       "gridPos": {
-        "x": 6,
+        "x": 8,
         "y": 128,
-        "w": 6,
-        "h": 8
+        "w": 8,
+        "h": 6
       },
       "fieldConfig": {
         "defaults": {
@@ -4721,7 +4920,8 @@
             },
             "axisCenteredZero": false
           },
-          "noValue": "No data"
+          "noValue": "No data",
+          "min": 0
         },
         "overrides": []
       },
@@ -4746,7 +4946,7 @@
             "type": "prometheus",
             "uid": "P8D9ADF90DB2E3ECF"
           },
-          "expr": "histogram_quantile(0.95, rate(solix_poll_duration_seconds_bucket[$__rate_interval]))",
+          "expr": "histogram_quantile(0.95, rate(solix_poll_duration_seconds_bucket{job=\"solix-ble-exporter\"}[$__rate_interval]))",
           "legendFormat": "p95",
           "refId": "A"
         }
@@ -4754,34 +4954,37 @@
     },
     {
       "type": "timeseries",
-      "title": "BLE 再接続（5 分間）",
+      "title": "BLE 再接続・エラー回数 (5分毎)",
       "id": 65,
       "datasource": {
         "type": "prometheus",
         "uid": "P8D9ADF90DB2E3ECF"
       },
       "gridPos": {
-        "x": 12,
+        "x": 16,
         "y": 128,
-        "w": 6,
-        "h": 8
+        "w": 8,
+        "h": 6
       },
       "fieldConfig": {
         "defaults": {
           "unit": "short",
           "custom": {
-            "drawStyle": "line",
+            "drawStyle": "bars",
             "lineWidth": 1,
-            "fillOpacity": 0,
+            "fillOpacity": 80,
             "showPoints": "never",
             "spanNulls": false,
             "stacking": {
-              "mode": "none",
+              "mode": "normal",
               "group": "A"
             },
-            "axisCenteredZero": false
+            "axisCenteredZero": false,
+            "axisSoftMax": 5
           },
-          "noValue": "No data"
+          "noValue": "No data",
+          "min": 0,
+          "decimals": 0
         },
         "overrides": []
       },
@@ -4806,71 +5009,21 @@
             "type": "prometheus",
             "uid": "P8D9ADF90DB2E3ECF"
           },
-          "expr": "increase(solix_ble_reconnects_total[5m])",
-          "legendFormat": "再接続",
+          "expr": "round(increase(solix_ble_reconnects_total{job=\"solix-ble-exporter\"}[5m]))",
+          "legendFormat": "再接続 (5m)",
           "refId": "A"
-        }
-      ]
-    },
-    {
-      "type": "timeseries",
-      "title": "取得エラー（毎秒）",
-      "id": 66,
-      "datasource": {
-        "type": "prometheus",
-        "uid": "P8D9ADF90DB2E3ECF"
-      },
-      "gridPos": {
-        "x": 18,
-        "y": 128,
-        "w": 6,
-        "h": 8
-      },
-      "fieldConfig": {
-        "defaults": {
-          "unit": "ops",
-          "custom": {
-            "drawStyle": "line",
-            "lineWidth": 1,
-            "fillOpacity": 0,
-            "showPoints": "never",
-            "spanNulls": false,
-            "stacking": {
-              "mode": "none",
-              "group": "A"
-            },
-            "axisCenteredZero": false
-          },
-          "noValue": "No data"
         },
-        "overrides": []
-      },
-      "options": {
-        "legend": {
-          "displayMode": "table",
-          "placement": "bottom",
-          "calcs": [
-            "last",
-            "max"
-          ],
-          "showLegend": true
-        },
-        "tooltip": {
-          "mode": "multi",
-          "sort": "desc"
-        }
-      },
-      "targets": [
         {
           "datasource": {
             "type": "prometheus",
             "uid": "P8D9ADF90DB2E3ECF"
           },
-          "expr": "rate(solix_poll_errors_total[$__rate_interval])",
-          "legendFormat": "{{reason}}",
-          "refId": "A"
+          "expr": "round(sum(increase(solix_poll_errors_total{job=\"solix-ble-exporter\"}[5m]))) or vector(0)",
+          "legendFormat": "エラー (5m)",
+          "refId": "B"
         }
-      ]
+      ],
+      "interval": "5m"
     }
   ],
   "refresh": "30s",
