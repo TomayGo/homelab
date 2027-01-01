@@ -104,7 +104,7 @@ guests:
     vga: serial0
     boot: order=scsi0
     net0: virtio=BC:24:11:81:CB:0C,bridge=vmbr0
-# SOLIX A1762（Debian 13 genericcloud、docs/solix-ble-exporter.md）
+# SOLIX A1762（Debian 13 generic、docs/solix-ble-exporter.md）
 - vmid: 111
   node: pve-3
   type: qemu
@@ -123,4 +123,11 @@ guests:
     serial0: socket
     vga: serial0
     boot: order=scsi0
-    # usb0: host=<VID>:<PID>  # lsusb で確認後に手動設定。API の差分管理対象外
+    net0: virtio=BC:24:11:01:AD:BA,bridge=vmbr0
+    # qm config 111（2027-01-01）。ディスク、USB、cloud-init は管理対象外
+    # scsi0: ceph-pool:vm-111-disk-0,discard=on,iothread=1,mbps_rd=200,mbps_rd_max=250,size=8G
+    # usb0: host=1-5（AX200 8087:0029）
+    # ide2: ceph-pool:vm-111-cloudinit,media=cdrom
+    # ciuser: root
+    # ipconfig0: ip=192.168.1.87/24,gw=192.168.1.1
+    # nameserver: 192.168.1.1
