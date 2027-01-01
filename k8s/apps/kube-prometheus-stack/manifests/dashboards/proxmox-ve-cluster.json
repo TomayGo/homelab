@@ -4511,7 +4511,7 @@
             "type": "prometheus",
             "uid": "P8D9ADF90DB2E3ECF"
           },
-          "expr": "solix_charge_source{job=\"solix-ble-exporter\",source=\"none\"} == 1 and on(job, instance, device) (solix_telemetry_valid{job=\"solix-ble-exporter\",source=\"none\"} == 1)",
+          "expr": "solix_charge_source{job=\"solix-ble-exporter\",source=\"none\"} == 1 and on(job, instance, device) (solix_telemetry_valid{job=\"solix-ble-exporter\"} == 1)",
           "legendFormat": "なし",
           "instant": true,
           "range": false,
@@ -4522,7 +4522,7 @@
             "type": "prometheus",
             "uid": "P8D9ADF90DB2E3ECF"
           },
-          "expr": "solix_charge_source{job=\"solix-ble-exporter\",source=\"ac\"} == 1 and on(job, instance, device) (solix_telemetry_valid{job=\"solix-ble-exporter\",source=\"ac\"} == 1)",
+          "expr": "solix_charge_source{job=\"solix-ble-exporter\",source=\"ac\"} == 1 and on(job, instance, device) (solix_telemetry_valid{job=\"solix-ble-exporter\"} == 1)",
           "legendFormat": "AC",
           "instant": true,
           "range": false,
@@ -4533,7 +4533,7 @@
             "type": "prometheus",
             "uid": "P8D9ADF90DB2E3ECF"
           },
-          "expr": "solix_charge_source{job=\"solix-ble-exporter\",source=\"dc_solar\"} == 1 and on(job, instance, device) (solix_telemetry_valid{job=\"solix-ble-exporter\",source=\"dc_solar\"} == 1)",
+          "expr": "solix_charge_source{job=\"solix-ble-exporter\",source=\"dc_solar\"} == 1 and on(job, instance, device) (solix_telemetry_valid{job=\"solix-ble-exporter\"} == 1)",
           "legendFormat": "DC",
           "instant": true,
           "range": false,
@@ -4544,7 +4544,7 @@
             "type": "prometheus",
             "uid": "P8D9ADF90DB2E3ECF"
           },
-          "expr": "solix_charge_source{job=\"solix-ble-exporter\",source=\"unknown\"} == 1 and on(job, instance, device) (solix_telemetry_valid{job=\"solix-ble-exporter\",source=\"unknown\"} == 1)",
+          "expr": "solix_charge_source{job=\"solix-ble-exporter\",source=\"unknown\"} == 1 and on(job, instance, device) (solix_telemetry_valid{job=\"solix-ble-exporter\"} == 1)",
           "legendFormat": "不明",
           "instant": true,
           "range": false,
