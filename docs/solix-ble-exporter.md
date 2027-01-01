@@ -1,6 +1,6 @@
 # SOLIX A1762 の BLE 監視（VM 111）
 
-対象は FW 1.7.1。USB を固定するため、VM は選定した PVE ノードで起動する。
+2027-01-01 に pve-3 の VM 111（solix-ble、192.168.1.87）で初回承認を完了し、`/metrics` を取得した。RSSI は -40 dBm、FW は 1.7.1、再接続は 0 回。AX200（8087:0029）の Bluetooth 機能を `usb0: host=1-5` で渡す。
 以下は管理者が保守時間に行う手順。ホスト再起動と VM 停止は他のゲストへの影響を確認してから行う。
 Ansible のコマンドはリポジトリの `ansible/` で実行する。
 
@@ -8,17 +8,16 @@ Ansible のコマンドはリポジトリの `ansible/` で実行する。
 
 1. スマホアプリの BLE 接続を切る。pve-2、pve-3 で `lsusb` と `lsusb -t` を確認し、AX200 の Bluetooth 機能の VID:PID と USB ポートを控える。Wi-Fi の PCI ID は使わない。同じ ID が複数ある場合は物理ポートで指定する。
 2. ブラックリスト適用前に各候補で同じ位置・向きのアンテナを使い、`bluetoothctl --timeout 60 scan le` で対象の広告名、アドレス、RSSI を複数回記録する。BlueZ をホストで使えない場合は一時的な検証ゲストで測る。CT 104 の rtl_tcp 受信中にも測り、音切れや USB エラーの増加がなく、RSSI の中央値が高く欠測の少ないノードを選ぶ。
-3. pve-3 は仮設定。選定結果に合わせて `inventory/hosts.yml` の `solix_usb_hosts` と `vars/guests.yml` の VM 111 の node をそろえる。複数台ある場合は `solix_exporter_mac` で対象を固定する。`solix_exporter_device_name` は広告名の完全一致。両方空なら UUID とメーカー広告の機種・能力で探索する。
+3. 配置先を pve-3 から変更するときは、 `inventory/hosts.yml` の `solix_usb_hosts` と `vars/guests.yml` の VM 111 の node をそろえる。複数台ある場合は `solix_exporter_mac` で対象を固定する。`solix_exporter_device_name` は広告名の完全一致。両方空なら UUID とメーカー広告の機種・能力で探索する。
 4. ホストの全 btusb 機器に影響するため、ほかに使う機器がないことを確認する。`ansible-playbook playbooks/solix.yml --limit solix_usb_hosts --check --diff` で確認後、`--check --diff` を外して適用する。初回変更時に initramfs を更新する。ホストを計画再起動し、`lsusb -t` で対象に btusb が割り当てられていないことを確認する。
 
-## Debian 13 genericcloud の準備
+## Debian 13 generic の準備
 
-[復旧手順](recovery.md) の VM 110 と同じ ceph-pool を使う。VMID 111 と 192.168.1.87 の空き、イメージの配布元・チェックサムを確認する。選定した PVE で、下記の IMAGE、PUBKEY、USB を実値に置き換える。公開鍵は管理用のものを指定する。
+[復旧手順](recovery.md) の VM 110 と同じ ceph-pool を使う。VMID 111 と 192.168.1.87 の空き、イメージの配布元・チェックサムを確認する。通常カーネルに `btusb` を含む generic イメージを使う。pve-3 で IMAGE と PUBKEY のパスを確認する。公開鍵は管理用のものを指定する。
 
 ```sh
-IMAGE=/var/lib/vz/template/iso/debian-13-genericcloud-amd64.qcow2
+IMAGE=/var/lib/vz/template/iso/debian-13-generic-amd64.qcow2
 PUBKEY=/path/to/authorized-public-key.pub
-USB=VID:PID
 qm create 111 --name solix-ble --cores 1 --sockets 1 --cpu host --memory 1024 --balloon 0 \
   --ostype l26 --scsihw virtio-scsi-single --agent enabled=1 --onboot 1 --startup order=1 \
   --serial0 socket --vga serial0 --net0 virtio,bridge=vmbr0
@@ -27,13 +26,13 @@ qm config 111
 # unused0 に表示されたボリューム名と一致することを確認
 qm set 111 --scsi0 ceph-pool:vm-111-disk-0,discard=on,iothread=1,mbps_rd=200,mbps_rd_max=250 \
   --boot order=scsi0 --ide2 ceph-pool:cloudinit --ciuser root --sshkeys "$PUBKEY" \
-  --ipconfig0 ip=192.168.1.87/24,gw=192.168.1.1 --nameserver 192.168.1.1 --usb0 "host=$USB"
-qm resize 111 scsi0 20G
+  --ipconfig0 ip=192.168.1.87/24,gw=192.168.1.1 --nameserver 192.168.1.1 --usb0 host=1-5
+qm resize 111 scsi0 8G
 qm start 111
 ```
 
-作成後に `qm config 111` の net0 をゲスト定義へ追記する。usb0 は手動管理する。
-VM で cloud-init の完了と APT の `non-free-firmware` コンポーネントを確認する。
+作成後に `qm config 111` の net0 をゲスト定義へ反映する。usb0 は手動管理する。
+VM で cloud-init の完了を確認する。実機では `non-free-firmware` が自動で有効になった。未設定の場合は Ansible ロールが導入前に有効化する。
 [Debian 13 の firmware-iwlwifi](https://packages.debian.org/trixie/all/firmware-iwlwifi/filelist) に Intel Bluetooth の ibt-20 系ファイルが含まれる。
 管理端末で `ansible-playbook playbooks/solix.yml --limit solix_exporters` を実行する。
 ロールは通常の `linux-image-amd64` も導入する。VM を再起動し、必要なら GRUB で通常カーネルを選び、以後もそのカーネルで起動するよう設定する。
@@ -61,12 +60,14 @@ systemctl start solix-ble-pair.service
 
 ## AC 挿し戻しの実測
 
+放電完了後に AC を挿し戻し、`--dump-tlv` の記録を基に `SolixAcInputLost` と温度アラートの閾値を調整する。
+
 安全に試験できる負荷で、AC 接続中、抜いた直後、挿し戻し後の時刻と本体表示を記録する。VM で常駐収集を停止してから専用ユーザーで診断する。別端末で上記の curl を 10 秒ごとに実行し、`solix_charge_source`、`solix_input_power_watts{source="ac"}`、残量、鮮度を記録する。
 
 ```sh
 systemctl stop solix-ble-exporter.service
 cd /opt/solix-ble-exporter
-runuser -u solix-exporter -- bin/python -B -m solix_exporter --dump-tlv
+runuser -u solix-exporter -- /opt/solix-ble-exporter/bin/python -B -m solix_exporter --dump-tlv
 # 記録後に Ctrl+C で終了
 systemctl start solix-ble-exporter.service
 ```
