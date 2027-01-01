@@ -1,10 +1,10 @@
 {
-  "listen": {{ solix_listen | to_json }},
-  "port": {{ solix_port | int }},
-  "mac": {{ solix_mac | to_json }},
-  "device_name": {{ solix_device_name | to_json }},
-  "stale_timeout_seconds": {{ solix_stale_timeout_seconds | int }},
-  "poll_interval_seconds": {{ solix_poll_interval_seconds | int }},
-  "session_max_age_seconds": {{ solix_session_max_age_seconds | int }},
+  "listen": {{ solix_exporter_listen | to_json }},
+  "port": {{ solix_exporter_port | int }},
+  "mac": {{ solix_exporter_mac | to_json }},
+  "device_name": {{ solix_exporter_device_name | to_json }},
+  "stale_timeout_seconds": {{ solix_exporter_stale_timeout_seconds | int }},
+  "poll_interval_seconds": {{ solix_exporter_poll_interval_seconds | int }},
+  "session_max_age_seconds": {{ solix_exporter_session_max_age_seconds | int }},
   "client_id_path": "/var/lib/solix-ble-exporter/client_id"
 }

@@ -8,7 +8,7 @@ Ansible のコマンドはリポジトリの `ansible/` で実行する。
 
 1. スマホアプリの BLE 接続を切る。pve-2、pve-3 で `lsusb` と `lsusb -t` を確認し、AX200 の Bluetooth 機能の VID:PID と USB ポートを控える。Wi-Fi の PCI ID は使わない。同じ ID が複数ある場合は物理ポートで指定する。
 2. ブラックリスト適用前に各候補で同じ位置・向きのアンテナを使い、`bluetoothctl --timeout 60 scan le` で対象の広告名、アドレス、RSSI を複数回記録する。BlueZ をホストで使えない場合は一時的な検証ゲストで測る。CT 104 の rtl_tcp 受信中にも測り、音切れや USB エラーの増加がなく、RSSI の中央値が高く欠測の少ないノードを選ぶ。
-3. pve-3 は仮設定。選定結果に合わせて `inventory/hosts.yml` の `solix_usb_hosts` と `vars/guests.yml` の VM 111 の node をそろえる。複数台ある場合は `solix_mac` で対象を固定する。`solix_device_name` は広告名の完全一致。両方空なら UUID とメーカー広告の機種・能力で探索する。
+3. pve-3 は仮設定。選定結果に合わせて `inventory/hosts.yml` の `solix_usb_hosts` と `vars/guests.yml` の VM 111 の node をそろえる。複数台ある場合は `solix_exporter_mac` で対象を固定する。`solix_exporter_device_name` は広告名の完全一致。両方空なら UUID とメーカー広告の機種・能力で探索する。
 4. ホストの全 btusb 機器に影響するため、ほかに使う機器がないことを確認する。`ansible-playbook playbooks/solix.yml --limit solix_usb_hosts --check --diff` で確認後、`--check --diff` を外して適用する。初回変更時に initramfs を更新する。ホストを計画再起動し、`lsusb -t` で対象に btusb が割り当てられていないことを確認する。
 
 ## Debian 13 genericcloud の準備
@@ -57,7 +57,7 @@ systemctl start solix-ble-pair.service
 4. 監視元から `curl -fsS http://192.168.1.87:9976/metrics` を実行し、`solix_telemetry_valid 1` と残量・電力の更新を複数回確認する。9976/TCP のアクセスは監視元と管理端末に限定する。収集間隔は 10 秒で、最終成功から 75 秒で測定系列の公開を停止する。
 5. VM とメトリクスを確認後、k8s の PR をマージし、Argo CD の同期、Prometheus ターゲットの UP、アラートの状態を順に確認する。
 
-[参照実装](https://github.com/flip-dots/SolixBLE/tree/b030970c5850109aa12a67f02fd7df4fd1eb1d2d) と同じく、交渉中は共通鍵と固定 IV、ECDH 後はセッションごとの鍵と固定 IV を使う。採番欄はない。`solix_session_max_age_seconds`（既定 86400 秒）で切断し ECDH をやり直す。鍵の使用期間は短くなるが、同じ鍵での IV 再利用による機密性・完全性のリスクは残る。
+[参照実装](https://github.com/flip-dots/SolixBLE/tree/b030970c5850109aa12a67f02fd7df4fd1eb1d2d) と同じく、交渉中は共通鍵と固定 IV、ECDH 後はセッションごとの鍵と固定 IV を使う。採番欄はない。`solix_exporter_session_max_age_seconds`（既定 86400 秒）で切断し ECDH をやり直す。鍵の使用期間は短くなるが、同じ鍵での IV 再利用による機密性・完全性のリスクは残る。
 
 ## AC 挿し戻しの実測
 

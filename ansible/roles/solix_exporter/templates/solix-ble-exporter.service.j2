@@ -6,10 +6,10 @@ ConditionPathExists=/var/lib/solix-ble-exporter/client_id
 
 [Service]
 Type=simple
-User={{ solix_user }}
-Group={{ solix_user }}
-WorkingDirectory={{ solix_venv }}
-ExecStart={{ solix_venv }}/bin/python -B -m solix_exporter --config {{ solix_config_path }}
+User={{ solix_exporter_user }}
+Group={{ solix_exporter_user }}
+WorkingDirectory={{ solix_exporter_venv }}
+ExecStart={{ solix_exporter_venv }}/bin/python -B -m solix_exporter --config {{ solix_exporter_config_path }}
 Restart=always
 RestartSec=10
 NoNewPrivileges=true

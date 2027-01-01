@@ -18,13 +18,13 @@
 
 - name: 専用グループを作成する
   ansible.builtin.group:
-    name: "{{ solix_user }}"
+    name: "{{ solix_exporter_user }}"
     system: true
 
 - name: 専用ユーザーを作成する
   ansible.builtin.user:
-    name: "{{ solix_user }}"
-    group: "{{ solix_user }}"
+    name: "{{ solix_exporter_user }}"
+    group: "{{ solix_exporter_user }}"
     system: true
     create_home: false
     shell: /usr/sbin/nologin
@@ -37,8 +37,8 @@
     group: root
     mode: "0755"
   loop:
-    - "{{ solix_venv }}"
-    - "{{ solix_config_path | dirname }}"
+    - "{{ solix_exporter_venv }}"
+    - "{{ solix_exporter_config_path | dirname }}"
     - /etc/systemd/journald.conf.d
     - /etc/dbus-1/system.d
 
@@ -46,8 +46,8 @@
   ansible.builtin.file:
     path: /var/lib/solix-ble-exporter
     state: directory
-    owner: "{{ solix_user }}"
-    group: "{{ solix_user }}"
+    owner: "{{ solix_exporter_user }}"
+    group: "{{ solix_exporter_user }}"
     mode: "0700"
 
 - name: BlueZ の D-Bus 呼び出しを許可する
@@ -79,7 +79,7 @@
     path: /etc/chrony/chrony.conf
     marker: "# {mark} ANSIBLE SOLIX NTP"
     block: |
-      {% for server in solix_ntp_servers %}
+      {% for server in solix_exporter_ntp_servers %}
       server {{ server }} iburst
       {% endfor %}
   notify: Restart chrony
@@ -97,7 +97,7 @@
 - name: Python パッケージとライセンスを配布する
   ansible.builtin.copy:
     src: "{{ item }}"
-    dest: "{{ solix_venv }}/"
+    dest: "{{ solix_exporter_venv }}/"
     owner: root
     group: root
     mode: "u=rwX,go=rX"
@@ -110,42 +110,42 @@
 
 - name: ハッシュ固定の依存パッケージを venv に導入する
   ansible.builtin.pip:
-    requirements: "{{ solix_venv }}/requirements.txt"
-    virtualenv: "{{ solix_venv }}"
+    requirements: "{{ solix_exporter_venv }}/requirements.txt"
+    virtualenv: "{{ solix_exporter_venv }}"
     virtualenv_command: python3 -m venv
     extra_args: --require-hashes
   notify: Restart active SOLIX exporter
 
 - name: 既存設定の有無を確認する
   ansible.builtin.stat:
-    path: "{{ solix_config_path }}"
-  register: solix_config
+    path: "{{ solix_exporter_config_path }}"
+  register: solix_exporter_config
 
 - name: 既存設定から承認 ID を移行する
-  when: solix_config.stat.exists
+  when: solix_exporter_config.stat.exists
   no_log: true
   block:
     - name: 設定を取得する
       ansible.builtin.slurp:
-        src: "{{ solix_config_path }}"
-      register: solix_previous
+        src: "{{ solix_exporter_config_path }}"
+      register: solix_exporter_previous
 
     - name: 保存済みの ID がなければ設定内の ID を保存する
       ansible.builtin.copy:
-        content: "{{ (solix_previous.content | b64decode | from_json).client_id }}"
+        content: "{{ (solix_exporter_previous.content | b64decode | from_json).client_id }}"
         dest: /var/lib/solix-ble-exporter/client_id
         force: false
-        owner: "{{ solix_user }}"
-        group: "{{ solix_user }}"
+        owner: "{{ solix_exporter_user }}"
+        group: "{{ solix_exporter_user }}"
         mode: "0600"
-      when: "'client_id' in (solix_previous.content | b64decode | from_json)"
+      when: "'client_id' in (solix_exporter_previous.content | b64decode | from_json)"
 
 - name: 収集設定を配布する
   ansible.builtin.template:
     src: config.json.j2
-    dest: "{{ solix_config_path }}"
+    dest: "{{ solix_exporter_config_path }}"
     owner: root
-    group: "{{ solix_user }}"
+    group: "{{ solix_exporter_user }}"
     mode: "0640"
   notify: Restart active SOLIX exporter
 

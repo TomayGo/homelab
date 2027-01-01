@@ -23,6 +23,13 @@
     daemon_reload: true
 
 # 初回承認中や未承認の VM で exporter を起動しない
-- name: Restart active SOLIX exporter
-  ansible.builtin.command: systemctl try-restart solix-ble-exporter.service
-  changed_when: true
+- name: Gather service facts for SOLIX
+  ansible.builtin.service_facts:
+  listen: Restart active SOLIX exporter
+
+- name: Restart SOLIX exporter if running
+  ansible.builtin.systemd_service:
+    name: solix-ble-exporter.service
+    state: restarted
+  when: ansible_facts.services['solix-ble-exporter.service'].state | default('') == 'running'
+  listen: Restart active SOLIX exporter
