@@ -104,3 +104,23 @@ guests:
     vga: serial0
     boot: order=scsi0
     net0: virtio=BC:24:11:81:CB:0C,bridge=vmbr0
+# SOLIX A1762（Debian 13 genericcloud、docs/solix-ble-exporter.md）
+- vmid: 111
+  node: pve-3
+  type: qemu
+  config:
+    name: solix-ble
+    cores: 1
+    sockets: 1
+    cpu: host
+    memory: 1024
+    balloon: 0
+    agent: enabled=1
+    onboot: 1
+    startup: order=1
+    ostype: l26
+    scsihw: virtio-scsi-single
+    serial0: socket
+    vga: serial0
+    boot: order=scsi0
+    # usb0: host=<VID>:<PID>  # lsusb で確認後に手動設定。API の差分管理対象外

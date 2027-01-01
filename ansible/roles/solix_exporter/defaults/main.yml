@@ -1,0 +1,14 @@
+solix_exporter_listen: 0.0.0.0
+solix_exporter_port: 9976
+solix_exporter_stale_timeout_seconds: 75
+solix_exporter_poll_interval_seconds: 10
+solix_exporter_session_max_age_seconds: 86400
+solix_exporter_device_name: ""
+solix_exporter_mac: ""
+solix_exporter_ntp_servers:
+  - 192.168.1.79
+  - 192.168.1.80
+  - 192.168.1.81
+solix_exporter_venv: /opt/solix-ble-exporter
+solix_exporter_config_path: /etc/solix-ble-exporter/config.json
+solix_exporter_user: solix-exporter

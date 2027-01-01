@@ -1,0 +1,12 @@
+# USB の割り当てと初回承認は docs/solix-ble-exporter.md を参照
+- name: PVE ホストで Bluetooth USB をゲスト専用にする
+  hosts: solix_usb_hosts
+  gather_facts: false
+  roles:
+    - solix_usb_host
+
+- name: VM 111 に SOLIX BLE exporter を配置する
+  hosts: solix_exporters
+  gather_facts: false
+  roles:
+    - solix_exporter
