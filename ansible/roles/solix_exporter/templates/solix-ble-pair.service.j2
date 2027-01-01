@@ -1,5 +1,6 @@
 [Unit]
-Description=SOLIX BLE pairing (on success run systemctl enable --now solix-ble-exporter.service)
+# After pairing succeeds, run: systemctl enable --now solix-ble-exporter.service
+Description=Anker Solix BLE Pairing Helper
 Wants=bluetooth.service network-online.target chrony.service
 After=bluetooth.target network-online.target chrony.service bluetooth.service
 Conflicts=solix-ble-exporter.service

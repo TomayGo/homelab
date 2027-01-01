@@ -423,7 +423,7 @@
     },
     {
       "type": "stat",
-      "title": "k8s N-1 余力（requests）",
+      "title": "k8s N-1 割当率（requests）",
       "id": 8,
       "datasource": {
         "type": "prometheus",
@@ -494,7 +494,7 @@
           "refId": "B"
         }
       ],
-      "description": "Talos ノードを 1 台失ったとき、残り 2 台の allocatable に対する稼働中 Pod の requests 合計。100% を超えると、ホスト 1 台の障害で Pending の Pod が出る。"
+      "description": "Talos ノード 1 台の停止時、残り 2 台の allocatable に対する稼働中 Pod の requests 合計の割合。100% を超えると、ホスト 1 台の障害時に Pending の Pod が発生する。"
     },
     {
       "type": "stat",
@@ -556,7 +556,7 @@
           "refId": "A"
         }
       ],
-      "description": "HA 対象ゲスト（今は mc）が動いていないホストのうち、空きメモリが最大のもの ÷ HA 対象ゲストの最大メモリ。100% 未満なら、HA ゲストのホストが落ちたときに退避先のメモリが足りない。Talos VM は HA 対象外なので移動しない。"
+      "description": "HA 対象ゲストが稼働していないホストの最大空きメモリ ÷ HA 対象ゲストの最大割当メモリ。100% 未満の場合、HA ゲストの稼働ホストが停止した際に退避先のメモリが不足する。Talos VM は HA 対象外のため移動しない。"
     },
     {
       "type": "row",
@@ -710,7 +710,7 @@
           "refId": "A"
         }
       ],
-      "description": "k10temp Tctl。15 分間ずっと 85°C 超で warning、95°C 超が 1 分続くと critical（HighCpuTemperature）。"
+      "description": "k10temp Tctl。85°C 超が 15 分続くと warning（HighCpuTemperatureWarning）、95°C 超が 1 分続くと critical（HighCpuTemperature）。"
     },
     {
       "type": "timeseries",
@@ -815,7 +815,7 @@
           {
             "matcher": {
               "id": "byName",
-              "options": "Talos VM (k8s)"
+              "options": "Talos VM（k8s）"
             },
             "properties": [
               {
@@ -896,7 +896,7 @@
             "uid": "P8D9ADF90DB2E3ECF"
           },
           "expr": "sum by(node)(pve_memory_usage_bytes * on(id) group_left(node) topk by(id)(1, pve_guest_info{name=~\"talos-.*\",node=~\"$host\"}))",
-          "legendFormat": "Talos VM (k8s)",
+          "legendFormat": "Talos VM（k8s）",
           "refId": "A"
         },
         {
@@ -927,7 +927,7 @@
           "refId": "D"
         }
       ],
-      "description": "PVE から見たメモリの内訳。ゲストは PVE が報告する使用量（Talos VM はバルーンがないので割り当てた 8 GiB がほぼそのまま出る）。ホストはノード全体の使用量からゲスト分を引いた残りで、Ceph OSD/mon などが入る。",
+      "description": "PVE から見たメモリの内訳。ゲストは PVE が報告する使用量（Talos VM はバルーンを使わないため割当量がほぼそのまま計上される）。ホストはノード全体の使用量からゲスト分を引いた残りで、Ceph OSD/mon などが含まれる。",
       "repeat": "host",
       "repeatDirection": "h",
       "maxPerRow": 3
@@ -1008,7 +1008,7 @@
           "refId": "A"
         }
       ],
-      "description": "ITE IT8613E の FAN_TAC を 15 秒ごとに読んだ値（Ansible ロール superio_fan）。cpu は CPU 温度、system は基板温度に合わせて回る。cpu が 0 rpm のまま 1 分で critical（CpuFanStalled）、system は 5 分で warning。"
+      "description": "ITE IT8613E の FAN_TAC を 15 秒ごとに読んだ値（Ansible ロール superio_fan）。cpu は CPU 温度、system は基板温度に合わせて回る。cpu が 0 rpm のまま 1 分で critical（CpuFanStalled）、system は 5 分で warning（SystemFanStalled）。"
     },
     {
       "type": "timeseries",
@@ -1854,7 +1854,7 @@
           "refId": "A"
         }
       ],
-      "description": "Talos の node-exporter から見た 1 - MemAvailable/MemTotal。PVE 側の値はバルーンがないので常に満杯に見える。"
+      "description": "Talos の node-exporter から見た 1 - MemAvailable/MemTotal。PVE から見た値はバルーンがないため常に 100% 近くに見える。"
     },
     {
       "type": "bargauge",
@@ -2349,7 +2349,7 @@
           "format": "table"
         }
       ],
-      "description": "バックアップ列は pve_not_backed_up_info。Talos VM（201-203）はrepo から作り直せるので意図して vzdump から外している。onboot は pve-node ジョブ（3 ノードの exporter, node=1）から取る。",
+      "description": "バックアップ列は pve_not_backed_up_info。Talos VM（201-203）はリポジトリから再構築できるため意図的に vzdump の対象外にしている。onboot は pve-node ジョブ（3 ノードの exporter、node=1）から取得する。",
       "transformations": [
         {
           "id": "joinByField",
@@ -2525,7 +2525,7 @@
     },
     {
       "type": "timeseries",
-      "title": "ネットワーク（上: 受信 / 下: 送信）",
+      "title": "ネットワーク（上: rx / 下: tx）",
       "id": 26,
       "datasource": {
         "type": "prometheus",
@@ -2684,7 +2684,7 @@
           "refId": "B"
         }
       ],
-      "description": "Talos VM で出るのはシステムディスクの IO だけ。ceph-csi の PVC はVM 内のカーネルが Ceph に直接つなぐので、ここではなく左のネットワークに出る。"
+      "description": "Talos VM で計上されるのはシステムディスクの IO のみ。ceph-csi の PVC は VM 内のカーネルが Ceph に直接接続するため、ここではなく「ネットワーク」パネルに現れる。"
     },
     {
       "type": "row",
@@ -2948,7 +2948,7 @@
           "refId": "A"
         }
       ],
-      "description": "0 以外なら OSD の遅延が出ている。2026-07-22 の USB4 メッシュのgray failure（大きいフレームだけ詰まる）ではここが立った。どの OSD の組かを journalctl -u ceph-osd@N で確かめる。"
+      "description": "0 より大きければ OSD の遅延が発生している。2026-07-22 の USB4 メッシュの gray failure（大きいフレームだけ詰まる事象）でもこの値が増加した。対象の OSD の組は journalctl -u ceph-osd@N で確認する。"
     },
     {
       "type": "stat",
@@ -3440,7 +3440,7 @@
           "refId": "B"
         }
       ],
-      "description": "共有ストレージ（ceph-pool, pc-backups）は pve-1 から見た値を1 本だけ出す。"
+      "description": "共有ストレージ（ceph-pool、pc-backups）は pve-1 から見た値を 1 本だけ表示する。"
     },
     {
       "type": "row",
@@ -3669,7 +3669,7 @@
           "refId": "A"
         }
       ],
-      "description": "片側だけ NO-CARRIER になったときは 2 本減る（connected と localの分で、OSPF 経路の数ではない）。"
+      "description": "片側だけ NO-CARRIER になったときは 2 本減る（connected と local の分で、OSPF ルートの数ではない）。"
     },
     {
       "type": "timeseries",
@@ -3840,7 +3840,7 @@
     },
     {
       "type": "row",
-      "title": "Power Station (Anker Solix C1000)",
+      "title": "電源（Anker Solix C1000）",
       "id": 48,
       "collapsed": false,
       "gridPos": {
@@ -3920,7 +3920,7 @@
     },
     {
       "type": "stat",
-      "title": "残り時間（実機・Prometheus 平滑推測）",
+      "title": "残り時間（実機値・推定値）",
       "id": 50,
       "datasource": {
         "type": "prometheus",
@@ -3959,7 +3959,7 @@
             "uid": "P8D9ADF90DB2E3ECF"
           },
           "expr": "solix_remaining_time_seconds{job=\"solix-ble-exporter\"} and on(job, instance, device) (solix_telemetry_valid{job=\"solix-ble-exporter\"} == 1)",
-          "legendFormat": "実機 ({{mode}})",
+          "legendFormat": "実機値（{{mode}}）",
           "instant": true,
           "range": false,
           "refId": "A"
@@ -3970,7 +3970,7 @@
             "uid": "P8D9ADF90DB2E3ECF"
           },
           "expr": "avg_over_time(solix_remaining_time_seconds{job=\"solix-ble-exporter\"}[15m]) and on(job, instance, device) (solix_telemetry_valid{job=\"solix-ble-exporter\"} == 1)",
-          "legendFormat": "15m平均 ({{mode}})",
+          "legendFormat": "15 分平均（{{mode}}）",
           "instant": true,
           "range": false,
           "refId": "B"
@@ -3981,16 +3981,17 @@
             "uid": "P8D9ADF90DB2E3ECF"
           },
           "expr": "clamp_max(solix_battery_charge_ratio{job=\"solix-ble-exporter\"} / (-deriv(solix_battery_charge_ratio{job=\"solix-ble-exporter\"}[30m])), 604800) and on(job, instance, device) (deriv(solix_battery_charge_ratio{job=\"solix-ble-exporter\"}[30m]) < -1e-6) and on(job, instance, device) (solix_telemetry_valid{job=\"solix-ble-exporter\"} == 1)",
-          "legendFormat": "実測ペース(30m)",
+          "legendFormat": "実測ペース（30 分）",
           "instant": true,
           "range": false,
           "refId": "C"
         }
-      ]
+      ],
+      "description": "実機値は本体が返す残り時間、15 分平均は実機値の直近 15 分間の平均。実測ペース（30 分）は直近 30 分間の残量の減り方から推定した残り時間で、放電中のみ表示する（上限 7 日）。"
     },
     {
       "type": "stat",
-      "title": "AC 出力",
+      "title": "AC 出力電力",
       "id": 53,
       "datasource": {
         "type": "prometheus",
@@ -4037,7 +4038,7 @@
     },
     {
       "type": "stat",
-      "title": "AC 入力",
+      "title": "AC 入力電力",
       "id": 52,
       "datasource": {
         "type": "prometheus",
@@ -4239,7 +4240,7 @@
     },
     {
       "type": "timeseries",
-      "title": "残量と機器温度",
+      "title": "バッテリー残量と機器温度",
       "id": 62,
       "datasource": {
         "type": "prometheus",
@@ -4343,7 +4344,7 @@
     },
     {
       "type": "stat",
-      "title": "BLE",
+      "title": "BLE 接続",
       "id": 55,
       "datasource": {
         "type": "prometheus",
@@ -4405,7 +4406,7 @@
     },
     {
       "type": "stat",
-      "title": "鮮度",
+      "title": "最終取得からの経過",
       "id": 56,
       "datasource": {
         "type": "prometheus",
@@ -4468,11 +4469,12 @@
           "range": false,
           "refId": "A"
         }
-      ]
+      ],
+      "description": "最後に測定値を取得してからの経過秒数。75 秒を超えると各測定値の表示を停止する。"
     },
     {
       "type": "stat",
-      "title": "充電元",
+      "title": "充電入力",
       "id": 54,
       "datasource": {
         "type": "prometheus",
@@ -4510,7 +4512,7 @@
             "uid": "P8D9ADF90DB2E3ECF"
           },
           "expr": "solix_charge_source{job=\"solix-ble-exporter\",source=\"none\"} == 1 and on(job, instance, device) (solix_telemetry_valid{job=\"solix-ble-exporter\",source=\"none\"} == 1)",
-          "legendFormat": "none",
+          "legendFormat": "なし",
           "instant": true,
           "range": false,
           "refId": "A"
@@ -4543,12 +4545,13 @@
             "uid": "P8D9ADF90DB2E3ECF"
           },
           "expr": "solix_charge_source{job=\"solix-ble-exporter\",source=\"unknown\"} == 1 and on(job, instance, device) (solix_telemetry_valid{job=\"solix-ble-exporter\",source=\"unknown\"} == 1)",
-          "legendFormat": "unknown",
+          "legendFormat": "不明",
           "instant": true,
           "range": false,
           "refId": "D"
         }
-      ]
+      ],
+      "description": "充電に使用中の入力系統。XT60 端子（ソーラー / シガーソケット）からの入力は DC と表示する。"
     },
     {
       "type": "stat",
@@ -4573,10 +4576,12 @@
               "type": "value",
               "options": {
                 "0": {
-                  "text": "OFF"
+                  "text": "OFF",
+                  "color": "red"
                 },
                 "1": {
-                  "text": "ON"
+                  "text": "ON",
+                  "color": "green"
                 }
               }
             }
@@ -4594,7 +4599,7 @@
         },
         "textMode": "value",
         "graphMode": "none",
-        "colorMode": "none"
+        "colorMode": "value"
       },
       "targets": [
         {
@@ -4633,10 +4638,12 @@
               "type": "value",
               "options": {
                 "0": {
-                  "text": "OFF"
+                  "text": "OFF",
+                  "color": "text"
                 },
                 "1": {
-                  "text": "ON"
+                  "text": "ON",
+                  "color": "green"
                 }
               }
             }
@@ -4654,7 +4661,7 @@
         },
         "textMode": "value",
         "graphMode": "none",
-        "colorMode": "none"
+        "colorMode": "value"
       },
       "targets": [
         {
@@ -4672,7 +4679,7 @@
     },
     {
       "type": "stat",
-      "title": "USB 出力",
+      "title": "USB 出力電力",
       "id": 60,
       "datasource": {
         "type": "prometheus",
@@ -4716,11 +4723,11 @@
           "refId": "A"
         }
       ],
-      "description": "USB は電力のみ取得可能。0 W でも OFF とは判定できません。"
+      "description": "USB ポートから取得できるのは出力電力（W）のみ。0 W でも出力がオフとは判定できない。"
     },
     {
       "type": "stat",
-      "title": "再接続(24h)",
+      "title": "再接続（24 時間）",
       "id": 67,
       "datasource": {
         "type": "prometheus",
@@ -4765,11 +4772,11 @@
           "refId": "A"
         }
       ],
-      "description": "USB は電力のみ取得可能。0 W でも OFF とは判定できません。"
+      "description": "直近 24 時間の BLE 再接続回数。"
     },
     {
       "type": "stat",
-      "title": "承認",
+      "title": "BLE 承認",
       "id": 57,
       "datasource": {
         "type": "prometheus",
@@ -4827,11 +4834,12 @@
           "range": false,
           "refId": "A"
         }
-      ]
+      ],
+      "description": "BLE 接続の承認に本体のボタン操作が必要かどうかを示す。"
     },
     {
       "type": "timeseries",
-      "title": "BLE 受信強度 (RSSI)",
+      "title": "BLE 受信強度（RSSI）",
       "id": 63,
       "datasource": {
         "type": "prometheus",
@@ -4893,7 +4901,7 @@
     },
     {
       "type": "timeseries",
-      "title": "取得遅延 (p95)",
+      "title": "BLE 取得時間（p95）",
       "id": 64,
       "datasource": {
         "type": "prometheus",
@@ -4950,11 +4958,12 @@
           "legendFormat": "p95",
           "refId": "A"
         }
-      ]
+      ],
+      "description": "BLE ポーリング 1 回にかかる時間の 95 パーセンタイル値。"
     },
     {
       "type": "timeseries",
-      "title": "BLE 再接続・エラー回数 (5分毎)",
+      "title": "BLE 再接続・エラー回数（直近 5 分）",
       "id": 65,
       "datasource": {
         "type": "prometheus",
@@ -5010,7 +5019,7 @@
             "uid": "P8D9ADF90DB2E3ECF"
           },
           "expr": "round(increase(solix_ble_reconnects_total{job=\"solix-ble-exporter\"}[5m]))",
-          "legendFormat": "再接続 (5m)",
+          "legendFormat": "再接続",
           "refId": "A"
         },
         {
@@ -5019,11 +5028,12 @@
             "uid": "P8D9ADF90DB2E3ECF"
           },
           "expr": "round(sum(increase(solix_poll_errors_total{job=\"solix-ble-exporter\"}[5m]))) or vector(0)",
-          "legendFormat": "エラー (5m)",
+          "legendFormat": "エラー",
           "refId": "B"
         }
       ],
-      "interval": "5m"
+      "interval": "5m",
+      "description": "各時点から直近 5 分間の BLE 再接続回数とポーリングエラー回数。集計期間が移動するため、1 回の発生でも約 5 分間表示される。"
     }
   ],
   "refresh": "30s",
