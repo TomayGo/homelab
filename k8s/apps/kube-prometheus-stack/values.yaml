@@ -292,6 +292,100 @@ additionalPrometheusRulesMap:
         for: 30s
         labels:
           severity: critical
+      - alert: SolixExporterDown
+        annotations:
+          summary: 'Solix C1000 の監視サービスに接続できません'
+          description: 'VM 111 の exporter と Prometheus の収集対象を確認してください。'
+        expr: up{job="solix-ble-exporter"} == 0 or absent(up{job="solix-ble-exporter"})
+        for: 2m
+        labels:
+          severity: warning
+    - name: solix
+      rules:
+      - alert: SolixTelemetryStale
+        annotations:
+          summary: 'Solix C1000 の測定値を取得できません'
+          description: '有効な測定値がありません。BLE 接続と認証状態を確認してください。'
+        expr: >-
+          (solix_telemetry_valid == 0)
+          and on(job, instance, device) (up{job="solix-ble-exporter"} == 1)
+          and on(job, instance, device) (solix_pairing_required == 0)
+        for: 2m
+        labels:
+          severity: warning
+      - alert: SolixPairingRequired
+        annotations:
+          summary: 'Solix C1000 の接続に承認が必要です'
+          description: '本体のボタンで BLE 接続を承認してください。'
+        expr: solix_pairing_required == 1
+        for: 30s
+        labels:
+          severity: warning
+      - alert: SolixBatteryLow
+        annotations:
+          summary: 'Solix C1000 の残量が 30% 以下です'
+          description: '現在の残量は {{ $value | humanizePercentage }} です。AC 入力を確認してください。'
+        expr: >-
+          solix_battery_charge_ratio <= 0.30
+          and on(job, instance, device) (solix_telemetry_valid == 1)
+        for: 2m
+        labels:
+          severity: warning
+      - alert: SolixBatteryCritical
+        annotations:
+          summary: 'Solix C1000 の残量が 15% 以下です'
+          description: '現在の残量は {{ $value | humanizePercentage }} です。AC 入力を確認してください。'
+        expr: >-
+          solix_battery_charge_ratio <= 0.15
+          and on(job, instance, device) (solix_telemetry_valid == 1)
+        for: 1m
+        labels:
+          severity: critical
+      # AC 入力断の暫定条件。満充電時と充電中に AC を抜き差しして実測後に調整する。
+      - alert: SolixAcInputLost
+        annotations:
+          summary: 'Solix C1000 のAC 入力が途絶えた可能性があります'
+          description: 'AC 出力が 20 W 以上で、残量が 15 分間に 1 ポイントを超えて減少しました。'
+        expr: >-
+          (solix_input_power_watts{source="ac"} < 5)
+          and on(job, instance, device) (solix_charge_source{source="ac"} == 0)
+          and on(job, instance, device) (solix_output_power_watts{port="ac"} >= 20)
+          and on(job, instance, device) (solix_battery_charge_ratio < 0.97)
+          and on(job, instance, device) (delta(solix_battery_charge_ratio[15m]) < -0.01)
+          and on(job, instance, device) (solix_telemetry_valid == 1)
+        for: 1m
+        labels:
+          severity: warning
+      - alert: SolixDeviceHighTemperature
+        annotations:
+          summary: 'Solix C1000 の機器温度が 45 ℃ 以上です'
+          description: '現在の温度は {{ $value }} ℃ です。設置場所の通風と負荷を確認してください。'
+        expr: >-
+          solix_device_temperature_celsius >= 45
+          and on(job, instance, device) (solix_telemetry_valid == 1)
+        for: 5m
+        labels:
+          severity: warning
+      - alert: SolixDeviceHighTemperature
+        annotations:
+          summary: 'Solix C1000 の機器温度が 55 ℃ 以上です'
+          description: '現在の温度は {{ $value }} ℃ です。設置場所の通風と負荷を確認してください。'
+        expr: >-
+          solix_device_temperature_celsius >= 55
+          and on(job, instance, device) (solix_telemetry_valid == 1)
+        for: 2m
+        labels:
+          severity: critical
+      - alert: SolixAcOutputOff
+        annotations:
+          summary: 'Solix C1000 のAC 出力がオフです'
+          description: '保守退避後に AC 出力を戻し忘れていないか確認してください。'
+        expr: >-
+          solix_output_enabled{port="ac"} == 0
+          and on(job, instance, device) (solix_telemetry_valid == 1)
+        for: 30s
+        labels:
+          severity: critical
     - name: hostapd
       rules:
       - alert: HostapdDown
@@ -709,6 +803,21 @@ alertmanager:
   config:
     global:
       resolve_timeout: 5m
+    # 配列を上書きするため、kube-prometheus-stack 92.22.0 の既定 4 件も記載する。
+    inhibit_rules:
+    - source_matchers: ['severity = critical']
+      target_matchers: ['severity =~ warning|info']
+      equal: [namespace, alertname]
+    - source_matchers: ['severity = warning']
+      target_matchers: ['severity = info']
+      equal: [namespace, alertname]
+    - source_matchers: ['alertname = InfoInhibitor']
+      target_matchers: ['severity = info']
+      equal: [namespace]
+    - target_matchers: ['alertname = InfoInhibitor']
+    - source_matchers: ['alertname="SolixBatteryCritical"']
+      target_matchers: ['alertname="SolixBatteryLow"']
+      equal: [job, instance, device]
     receivers:
     - name: discord
       webhook_configs:
@@ -946,6 +1055,14 @@ prometheus:
       static_configs:
       - targets:
         - hostapd-external.monitoring.svc.cluster.local:9152
+    - job_name: solix-ble-exporter
+      scrape_interval: 15s
+      scrape_timeout: 10s
+      static_configs:
+      - targets: ["192.168.1.87:9976"]
+        labels:
+          vm: solix-ble
+          device: solix-c1000-a1762
     - job_name: r2-usage
       scrape_interval: 60s
       static_configs:

@@ -1,0 +1,20 @@
+[Unit]
+Description=SOLIX BLE pairing (on success run systemctl enable --now solix-ble-exporter.service)
+Wants=bluetooth.service network-online.target chrony.service
+After=bluetooth.target network-online.target chrony.service bluetooth.service
+Conflicts=solix-ble-exporter.service
+After=solix-ble-exporter.service
+
+[Service]
+Type=oneshot
+User={{ solix_user }}
+Group={{ solix_user }}
+WorkingDirectory={{ solix_venv }}
+ExecStart={{ solix_venv }}/bin/python -B -m solix_exporter --config {{ solix_config_path }} --pair
+TimeoutStartSec=300
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectHome=true
+ProtectSystem=strict
+ReadWritePaths=/var/lib/solix-ble-exporter
+UMask=0077

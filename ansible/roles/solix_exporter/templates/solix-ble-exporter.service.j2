@@ -1,0 +1,22 @@
+[Unit]
+Description=SOLIX BLE exporter
+Wants=bluetooth.service network-online.target chrony.service
+After=bluetooth.target network-online.target chrony.service bluetooth.service
+ConditionPathExists=/var/lib/solix-ble-exporter/client_id
+
+[Service]
+Type=simple
+User={{ solix_user }}
+Group={{ solix_user }}
+WorkingDirectory={{ solix_venv }}
+ExecStart={{ solix_venv }}/bin/python -B -m solix_exporter --config {{ solix_config_path }}
+Restart=always
+RestartSec=10
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectHome=true
+ProtectSystem=strict
+UMask=0077
+
+[Install]
+WantedBy=multi-user.target

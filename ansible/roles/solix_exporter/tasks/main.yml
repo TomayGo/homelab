@@ -1,0 +1,162 @@
+# genericcloud の cloud カーネルには btusb がない場合がある。通常カーネルも導入する
+- name: Bluetooth と収集に必要なパッケージを導入する
+  ansible.builtin.apt:
+    update_cache: true
+    cache_valid_time: 3600
+    name:
+      - linux-image-amd64
+      - bluez
+      - firmware-iwlwifi
+      # ansible.builtin.pip は venv 作成前にシステム Python で packaging を読み込む
+      - python3-packaging
+      - python3-venv
+      - chrony
+      - dbus
+      - qemu-guest-agent
+      - usbutils
+      - curl
+
+- name: 専用グループを作成する
+  ansible.builtin.group:
+    name: "{{ solix_user }}"
+    system: true
+
+- name: 専用ユーザーを作成する
+  ansible.builtin.user:
+    name: "{{ solix_user }}"
+    group: "{{ solix_user }}"
+    system: true
+    create_home: false
+    shell: /usr/sbin/nologin
+
+- name: 配布先を準備する
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+  loop:
+    - "{{ solix_venv }}"
+    - "{{ solix_config_path | dirname }}"
+    - /etc/systemd/journald.conf.d
+    - /etc/dbus-1/system.d
+
+- name: 承認 ID の保存先を準備する
+  ansible.builtin.file:
+    path: /var/lib/solix-ble-exporter
+    state: directory
+    owner: "{{ solix_user }}"
+    group: "{{ solix_user }}"
+    mode: "0700"
+
+- name: BlueZ の D-Bus 呼び出しを許可する
+  ansible.builtin.template:
+    src: dbus-solix-ble-exporter.conf.j2
+    dest: /etc/dbus-1/system.d/solix-ble-exporter.conf
+    mode: "0644"
+  notify: Reload SOLIX D-Bus policy
+
+- name: Bluetooth を LE 専用にする
+  ansible.builtin.lineinfile:
+    path: /etc/bluetooth/main.conf
+    regexp: '^[# ]*ControllerMode\s*='
+    insertafter: '^\[General\]'
+    line: ControllerMode = le
+  notify: Restart Bluetooth
+
+- name: 永続ジャーナルを 100M に制限する
+  ansible.builtin.copy:
+    dest: /etc/systemd/journald.conf.d/solix-size.conf
+    mode: "0644"
+    content: |
+      [Journal]
+      SystemMaxUse=100M
+  notify: Restart journald
+
+- name: 外部回線断に備えて LAN 内の NTP サーバーを追加する
+  ansible.builtin.blockinfile:
+    path: /etc/chrony/chrony.conf
+    marker: "# {mark} ANSIBLE SOLIX NTP"
+    block: |
+      {% for server in solix_ntp_servers %}
+      server {{ server }} iburst
+      {% endfor %}
+  notify: Restart chrony
+
+- name: 必要なサービスを有効化する
+  ansible.builtin.systemd_service:
+    name: "{{ item }}"
+    enabled: true
+    state: started
+  loop:
+    - chrony
+    - bluetooth
+    - qemu-guest-agent
+
+- name: Python パッケージとライセンスを配布する
+  ansible.builtin.copy:
+    src: "{{ item }}"
+    dest: "{{ solix_venv }}/"
+    owner: root
+    group: root
+    mode: "u=rwX,go=rX"
+    directory_mode: "0755"
+  loop:
+    - solix_exporter
+    - requirements.txt
+    - THIRD_PARTY_NOTICES
+  notify: Restart active SOLIX exporter
+
+- name: ハッシュ固定の依存パッケージを venv に導入する
+  ansible.builtin.pip:
+    requirements: "{{ solix_venv }}/requirements.txt"
+    virtualenv: "{{ solix_venv }}"
+    virtualenv_command: python3 -m venv
+    extra_args: --require-hashes
+  notify: Restart active SOLIX exporter
+
+- name: 既存設定の有無を確認する
+  ansible.builtin.stat:
+    path: "{{ solix_config_path }}"
+  register: solix_config
+
+- name: 既存設定から承認 ID を移行する
+  when: solix_config.stat.exists
+  no_log: true
+  block:
+    - name: 設定を取得する
+      ansible.builtin.slurp:
+        src: "{{ solix_config_path }}"
+      register: solix_previous
+
+    - name: 保存済みの ID がなければ設定内の ID を保存する
+      ansible.builtin.copy:
+        content: "{{ (solix_previous.content | b64decode | from_json).client_id }}"
+        dest: /var/lib/solix-ble-exporter/client_id
+        force: false
+        owner: "{{ solix_user }}"
+        group: "{{ solix_user }}"
+        mode: "0600"
+      when: "'client_id' in (solix_previous.content | b64decode | from_json)"
+
+- name: 収集設定を配布する
+  ansible.builtin.template:
+    src: config.json.j2
+    dest: "{{ solix_config_path }}"
+    owner: root
+    group: "{{ solix_user }}"
+    mode: "0640"
+  notify: Restart active SOLIX exporter
+
+- name: 常駐用と初回承認用のユニットを配置する
+  ansible.builtin.template:
+    src: "{{ item }}.service.j2"
+    dest: "/etc/systemd/system/{{ item }}.service"
+    mode: "0644"
+  loop:
+    - solix-ble-exporter
+    - solix-ble-pair
+  notify:
+    - Reload SOLIX units
+    - Restart active SOLIX exporter

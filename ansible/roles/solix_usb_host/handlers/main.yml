@@ -1,0 +1,3 @@
+- name: Rebuild initramfs for SOLIX
+  ansible.builtin.command: update-initramfs -u
+  changed_when: true

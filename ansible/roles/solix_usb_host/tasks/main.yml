@@ -1,0 +1,8 @@
+- name: PVE の btusb 自動ロードを抑止する
+  ansible.builtin.copy:
+    src: solix-btusb.conf
+    dest: /etc/modprobe.d/solix-btusb.conf
+    owner: root
+    group: root
+    mode: "0644"
+  notify: Rebuild initramfs for SOLIX
