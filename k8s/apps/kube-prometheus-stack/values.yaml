@@ -348,37 +348,35 @@ additionalPrometheusRulesMap:
         for: 1m
         labels:
           severity: critical
-      # AC 入力断の暫定条件。満充電時と充電中に AC を抜き差しして実測後に調整する。
+      # 一晩の実測で、満充電時も AC 入力と AC 充電元の表示が継続することを確認した。
       - alert: SolixAcInputLost
         annotations:
-          summary: 'Solix C1000 の AC 入力が停止している可能性がある'
-          description: 'AC 出力が 20 W 以上で、直近 15 分間のバッテリー残量の低下幅が 1 パーセントポイントを超えている。停電、ブレーカーの遮断、AC 電源コードの抜けを確認する'
+          summary: 'Solix C1000 の AC 入力が停止している'
+          description: 'AC 出力 20 W 以上の状態で AC 入力電力が 5 W 未満かつ AC 充電入力なしの状態が 1 分続いている。停電、ブレーカーの遮断、AC 電源コードの抜けを確認する'
         expr: >-
-          (solix_input_power_watts{source="ac"} < 5)
-          and on(job, instance, device) (solix_charge_source{source="ac"} == 0)
-          and on(job, instance, device) (solix_output_power_watts{port="ac"} >= 20)
-          and on(job, instance, device) (solix_battery_charge_ratio < 0.97)
-          and on(job, instance, device) (delta(solix_battery_charge_ratio[15m]) < -0.01)
-          and on(job, instance, device) (solix_telemetry_valid == 1)
+          solix_input_power_watts{job="solix-ble-exporter",source="ac"} < 5
+          and on(job, instance, device) (solix_charge_source{job="solix-ble-exporter",source="ac"} == 0)
+          and on(job, instance, device) (solix_output_power_watts{job="solix-ble-exporter",port="ac"} >= 20)
+          and on(job, instance, device) (solix_telemetry_valid{job="solix-ble-exporter"} == 1)
         for: 1m
         labels:
           severity: warning
       - alert: SolixDeviceHighTemperature
         annotations:
-          summary: 'Solix C1000 の機器温度が 45°C 以上（現在 {{ $value }}°C）'
+          summary: 'Solix C1000 の機器温度が 52°C 以上（現在 {{ $value }}°C）'
           description: '本体温度が上昇している。吸排気口の塞がり、周囲温度、充放電の負荷を確認する'
         expr: >-
-          solix_device_temperature_celsius >= 45
+          solix_device_temperature_celsius >= 52
           and on(job, instance, device) (solix_telemetry_valid == 1)
         for: 5m
         labels:
           severity: warning
       - alert: SolixDeviceHighTemperature
         annotations:
-          summary: 'Solix C1000 の機器温度が 55°C 以上（現在 {{ $value }}°C）'
+          summary: 'Solix C1000 の機器温度が 58°C 以上（現在 {{ $value }}°C）'
           description: '過熱保護により出力が停止するおそれがある。直ちに負荷を下げるか、設置場所の冷却・換気を行う'
         expr: >-
-          solix_device_temperature_celsius >= 55
+          solix_device_temperature_celsius >= 58
           and on(job, instance, device) (solix_telemetry_valid == 1)
         for: 2m
         labels:
