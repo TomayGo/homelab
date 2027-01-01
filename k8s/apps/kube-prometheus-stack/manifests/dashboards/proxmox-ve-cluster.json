@@ -3937,7 +3937,34 @@
           "unit": "dtdurations",
           "noValue": "No data"
         },
-        "overrides": []
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "状態"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "none"
+              },
+              {
+                "id": "mappings",
+                "value": [
+                  {
+                    "type": "value",
+                    "options": {
+                      "1": {
+                        "text": "満充電",
+                        "color": "green"
+                      }
+                    }
+                  }
+                ]
+              }
+            ]
+          }
+        ]
       },
       "options": {
         "reduceOptions": {
@@ -3958,7 +3985,7 @@
             "type": "prometheus",
             "uid": "P8D9ADF90DB2E3ECF"
           },
-          "expr": "solix_remaining_time_seconds{job=\"solix-ble-exporter\"} and on(job, instance, device) (solix_telemetry_valid{job=\"solix-ble-exporter\"} == 1)",
+          "expr": "solix_remaining_time_seconds{job=\"solix-ble-exporter\"} and on(job, instance, device) (solix_battery_charge_ratio{job=\"solix-ble-exporter\"} < 1) and on(job, instance, device) (solix_telemetry_valid{job=\"solix-ble-exporter\"} == 1)",
           "legendFormat": "実機値（{{mode}}）",
           "instant": true,
           "range": false,
@@ -3969,7 +3996,7 @@
             "type": "prometheus",
             "uid": "P8D9ADF90DB2E3ECF"
           },
-          "expr": "avg_over_time(solix_remaining_time_seconds{job=\"solix-ble-exporter\"}[15m]) and on(job, instance, device) (solix_telemetry_valid{job=\"solix-ble-exporter\"} == 1)",
+          "expr": "avg_over_time((solix_remaining_time_seconds{job=\"solix-ble-exporter\"} and on(job, instance, device) (solix_battery_charge_ratio{job=\"solix-ble-exporter\"} < 1))[15m:15s]) and on(job, instance, device) (solix_battery_charge_ratio{job=\"solix-ble-exporter\"} < 1) and on(job, instance, device) (solix_telemetry_valid{job=\"solix-ble-exporter\"} == 1)",
           "legendFormat": "15 分平均（{{mode}}）",
           "instant": true,
           "range": false,
@@ -3980,14 +4007,25 @@
             "type": "prometheus",
             "uid": "P8D9ADF90DB2E3ECF"
           },
-          "expr": "clamp_max(solix_battery_charge_ratio{job=\"solix-ble-exporter\"} / (-deriv(solix_battery_charge_ratio{job=\"solix-ble-exporter\"}[30m])), 604800) and on(job, instance, device) (deriv(solix_battery_charge_ratio{job=\"solix-ble-exporter\"}[30m]) < -1e-6) and on(job, instance, device) (solix_telemetry_valid{job=\"solix-ble-exporter\"} == 1)",
+          "expr": "clamp_max(solix_battery_charge_ratio{job=\"solix-ble-exporter\"} / (-deriv(solix_battery_charge_ratio{job=\"solix-ble-exporter\"}[30m])), 604800) and on(job, instance, device) (deriv(solix_battery_charge_ratio{job=\"solix-ble-exporter\"}[30m]) < -1e-6) and on(job, instance, device) (solix_battery_charge_ratio{job=\"solix-ble-exporter\"} < 1) and on(job, instance, device) (solix_telemetry_valid{job=\"solix-ble-exporter\"} == 1)",
           "legendFormat": "実測ペース（30 分）",
           "instant": true,
           "range": false,
           "refId": "C"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "P8D9ADF90DB2E3ECF"
+          },
+          "expr": "solix_battery_charge_ratio{job=\"solix-ble-exporter\"} >= 1 and on(job, instance, device) (solix_telemetry_valid{job=\"solix-ble-exporter\"} == 1)",
+          "legendFormat": "状態",
+          "instant": true,
+          "range": false,
+          "refId": "D"
         }
       ],
-      "description": "実機値は本体が返す残り時間、15 分平均は実機値の直近 15 分間の平均。実測ペース（30 分）は直近 30 分間の残量の減り方から推定した残り時間で、放電中のみ表示する（上限 7 日）。"
+      "description": "満充電（100%）時は「満充電」と表示する。100% 未満の充放電中は本体が返す残り時間と、満充電時の値を除いた直近 15 分間の平均を表示する。放電中のみ、直近 30 分間の残量の減り方から推定した残り時間も表示する（上限 7 日）。"
     },
     {
       "type": "stat",
@@ -4113,11 +4151,11 @@
               },
               {
                 "color": "orange",
-                "value": 45
+                "value": 52
               },
               {
                 "color": "red",
-                "value": 55
+                "value": 58
               }
             ]
           }
