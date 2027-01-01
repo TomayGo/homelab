@@ -8,8 +8,8 @@ additionalPrometheusRulesMap:
       # ベアメタル専用のもの（Thunderbolt、ファン、TbStorm、LVM thinpool、vzdump）は job="node" や専用の metric のまま
       - alert: NodeDown
         annotations:
-          description: node_exporter ({{ $labels.instance }}) is not responding
-          summary: Node {{ $labels.node }} is DOWN
+          description: 'node_exporter（{{ $labels.instance }}）からメトリクスを取得できない。ホスト本体の稼働状態、ネットワーク疎通、node_exporter サービスを確認する'
+          summary: '{{ $labels.node }} が応答していない'
         expr: up{job=~"node|guest-node"} == 0
         for: 30s
         labels:
@@ -19,8 +19,8 @@ additionalPrometheusRulesMap:
       # warning は 15 分間ずっと 85°C 超、critical はブースト目標を超えたまま 1 分続いたときにする
       - alert: HighCpuTemperature
         annotations:
-          description: CPU temperature above 95°C (past the 89°C boost target) for 1 minute - cooling may have failed
-          summary: '{{ $labels.node }} CPU temp {{ $value }}°C'
+          description: 'CPU 温度がブースト目標（89°C）を超え、95°C 超の状態が 1 分間続いている。冷却異常の可能性があるため、ファン回転数を確認し必要に応じて負荷を退避する'
+          summary: '{{ $labels.node }} の CPU 温度が {{ $value }}°C に達している（95°C 超）'
         expr: node_hwmon_temp_celsius{chip="pci0000:00_0000:00:18_3",sensor="temp1"}
           > 95
         for: 1m
@@ -28,8 +28,8 @@ additionalPrometheusRulesMap:
           severity: critical
       - alert: HighCpuTemperatureWarning
         annotations:
-          description: CPU temperature stayed above 85°C for the last 15 minutes
-          summary: '{{ $labels.node }} CPU temp >= {{ $value }}°C for 15m'
+          description: 'CPU 温度が直近 15 分間 85°C を超え続けている。superio-fan-control の状態と高負荷プロセスを確認する'
+          summary: '{{ $labels.node }} の CPU 温度が 15 分間 {{ $value }}°C 以上で推移している'
         expr: min_over_time(node_hwmon_temp_celsius{chip="pci0000:00_0000:00:18_3",sensor="temp1"}[15m])
           > 85
         for: 1m
@@ -84,7 +84,8 @@ additionalPrometheusRulesMap:
           severity: warning
       - alert: HighCpuUsage
         annotations:
-          summary: '{{ $labels.node }} CPU usage {{ $value | printf "%.1f" }}%'
+          summary: '{{ $labels.node }} の CPU 使用率が {{ $value | printf "%.1f" }}%'
+          description: 'CPU 使用率が高い状態が続いている。該当ノードで高負荷のプロセスやゲスト（VM/CT・Pod）を確認する'
         expr: (1 - avg by(node) (rate(node_cpu_seconds_total{mode="idle"}[5m]))) *
           100 > 90
         for: 30s
@@ -95,7 +96,8 @@ additionalPrometheusRulesMap:
       # critical は MemAvailable が 1.5G 程度（95%）まで減ったときにする。keep_firing_for で境界の往復を抑える
       - alert: HighMemoryUsage
         annotations:
-          summary: '{{ $labels.node }} memory usage {{ $value | printf "%.1f" }}%'
+          summary: '{{ $labels.node }} のメモリ使用率が {{ $value | printf "%.1f" }}%（2 分継続）'
+          description: 'メモリ枯渇により OOM killer が作動するおそれがある。ゲスト・Ceph OSD・プロセスのメモリ消費を確認し、必要に応じてワークロードを退避する'
         expr: (1 - node_memory_MemAvailable_bytes / node_memory_MemTotal_bytes) *
           100 > 95
         for: 2m
@@ -103,7 +105,8 @@ additionalPrometheusRulesMap:
           severity: critical
       - alert: HighMemoryUsageWarning
         annotations:
-          summary: '{{ $labels.node }} memory usage {{ $value | printf "%.1f" }}%'
+          summary: '{{ $labels.node }} のメモリ使用率が {{ $value | printf "%.1f" }}%（10 分継続）'
+          description: 'メモリ使用率が高い状態が 10 分続いている。メモリ消費の大きいプロセスやゲスト・Pod の偏りを確認する'
         expr: (1 - node_memory_MemAvailable_bytes / node_memory_MemTotal_bytes) *
           100 > 90
         for: 10m
@@ -114,7 +117,8 @@ additionalPrometheusRulesMap:
       # また /var/lib/vz-stage は vzdump の一時置き場（新世代書き込み〜prune の数分間だけ膨らむ）なので下の専用ルールで見る
       - alert: DiskSpaceLow
         annotations:
-          summary: '{{ $labels.node }} disk space low on {{ $labels.mountpoint }}'
+          summary: '{{ $labels.node }} の {{ $labels.mountpoint }} の空き容量が不足している'
+          description: 'ファイルシステム（{{ $labels.mountpoint }}）の空き容量が逼迫している。df -h と du -xhd1 {{ $labels.mountpoint }} で肥大化したログや一時ファイルを確認・削除する'
         expr: (1 - node_filesystem_avail_bytes{fstype!~"tmpfs|overlay|cifs|smb3|nfs.*",mountpoint!="/var/lib/vz-stage"} / node_filesystem_size_bytes)
           * 100 > 90
         for: 30s
@@ -215,7 +219,7 @@ additionalPrometheusRulesMap:
       - alert: R2ClassAOpsFreeTierWarning
         annotations:
           summary: 'R2 Class A 操作が今月の無料枠の {{ $value | humanizePercentage }}（100 万回中）'
-          description: PutObject / UploadPart / ListObjects など。内訳は r2_operations_month_to_date{class="A"}
+          description: 'PutObject / UploadPart / ListObjects などの月間累計が増加している。r2_operations_month_to_date{class="A"} で内訳を確認し、書き込みや一覧取得の頻度を見直す'
         expr: sum(max by(action) (r2_operations_month_to_date{class="A"})) / 1e6 > 0.8
         for: 15m
         labels:
@@ -223,7 +227,7 @@ additionalPrometheusRulesMap:
       - alert: R2ClassAOpsFreeTierCritical
         annotations:
           summary: 'R2 Class A 操作が今月の無料枠の {{ $value | humanizePercentage }}（100 万回中）'
-          description: PutObject / UploadPart / ListObjects など。内訳は r2_operations_month_to_date{class="A"}
+          description: '月 100 万回の無料枠を超えると従量課金が発生する。r2_operations_month_to_date{class="A"} で急増している操作（PutObject / UploadPart / ListObjects など）を特定して抑制する'
         expr: sum(max by(action) (r2_operations_month_to_date{class="A"})) / 1e6 > 0.9
         for: 15m
         labels:
@@ -231,7 +235,7 @@ additionalPrometheusRulesMap:
       - alert: R2ClassBOpsFreeTierWarning
         annotations:
           summary: 'R2 Class B 操作が今月の無料枠の {{ $value | humanizePercentage }}（1000 万回中）'
-          description: GetObject / HeadObject など。内訳は r2_operations_month_to_date{class="B"}
+          description: 'GetObject / HeadObject などの月間累計が増加している。r2_operations_month_to_date{class="B"} で内訳を確認し、読み取り頻度を見直す'
         expr: sum(max by(action) (r2_operations_month_to_date{class="B"})) / 1e7 > 0.8
         for: 15m
         labels:
@@ -239,7 +243,7 @@ additionalPrometheusRulesMap:
       - alert: R2ClassBOpsFreeTierCritical
         annotations:
           summary: 'R2 Class B 操作が今月の無料枠の {{ $value | humanizePercentage }}（1000 万回中）'
-          description: GetObject / HeadObject など。内訳は r2_operations_month_to_date{class="B"}
+          description: '月 1000 万回の無料枠を超えると従量課金が発生する。r2_operations_month_to_date{class="B"} で急増している操作（GetObject / HeadObject など）を特定して抑制する'
         expr: sum(max by(action) (r2_operations_month_to_date{class="B"})) / 1e7 > 0.9
         for: 15m
         labels:
@@ -257,45 +261,48 @@ additionalPrometheusRulesMap:
       rules:
       - alert: AdguardExporterDown
         annotations:
-          summary: AdGuard Exporter is DOWN
+          summary: 'AdGuard exporter が応答していない'
+          description: 'AdGuard Home のメトリクスを取得できない。exporter の Pod と接続先の AdGuard Home の状態を確認する'
         expr: up{job="adguard"} == 0
         for: 30s
         labels:
           severity: warning
       - alert: CephExporterDown
         annotations:
-          summary: Ceph Exporter is DOWN
+          summary: 'Ceph exporter が応答していない'
+          description: 'Ceph のメトリクスを取得できない。Ceph exporter（または ceph-mgr prometheus モジュール）の状態と疎通を確認する'
         expr: up{job="ceph"} == 0
         for: 30s
         labels:
           severity: warning
       - alert: PveExporterDown
         annotations:
-          description: job=pve は残りの exporter で続くが、3 台とも落ちると pve_* がすべて消える
-          summary: 'PVE exporter is DOWN: {{ $labels.job }} {{ $labels.pve_exporter }} {{ $labels.instance }}'
+          description: '該当ノードの prometheus-pve-exporter の状態を確認する。job=pve は稼働中の他ノードで継続するが、3 台すべて停止すると pve_* メトリクスが欠落する'
+          summary: 'PVE exporter が応答していない（{{ $labels.job }} {{ $labels.pve_exporter }} {{ $labels.instance }}）'
         expr: up{job=~"pve|pve-node"} == 0
         for: 5m
         labels:
           severity: warning
       - alert: FrrExporterDown
         annotations:
-          summary: '{{ $labels.node }} FRR Exporter is DOWN'
+          summary: '{{ $labels.node }} の FRR exporter が応答していない'
+          description: '{{ $labels.node }} の OSPF・経路メトリクスを取得できない。該当ノードで frr_exporter と frr サービスの状態を確認する'
         expr: up{job="frr"} == 0
         for: 30s
         labels:
           severity: warning
       - alert: HostapdExporterDown
         annotations:
-          description: Wi-Fi AP monitoring is unavailable
-          summary: hostapd exporter (VM103) is DOWN
+          description: 'Wi-Fi AP の監視メトリクスを取得できない。VM103 の稼働状態と hostapd exporter サービスを確認する'
+          summary: 'VM103 の hostapd exporter が応答していない'
         expr: up{job="hostapd"} == 0
         for: 30s
         labels:
           severity: critical
       - alert: SolixExporterDown
         annotations:
-          summary: 'Solix C1000 の監視サービスに接続できません'
-          description: 'VM 111 の exporter と Prometheus の収集対象を確認してください。'
+          summary: 'Solix C1000 の BLE exporter（VM 111）が応答していない'
+          description: 'VM 111 上の solix-ble-exporter からメトリクスを取得できない。VM 111 の稼働状態と solix-ble-exporter.service のログを確認する'
         expr: up{job="solix-ble-exporter"} == 0 or absent(up{job="solix-ble-exporter"})
         for: 2m
         labels:
@@ -304,8 +311,8 @@ additionalPrometheusRulesMap:
       rules:
       - alert: SolixTelemetryStale
         annotations:
-          summary: 'Solix C1000 の測定値を取得できません'
-          description: '有効な測定値がありません。BLE 接続と認証状態を確認してください。'
+          summary: 'Solix C1000 の状態を BLE 経由で取得できていない'
+          description: 'exporter は稼働しているが、本体からのデータ取得が途絶えている。BLE の接続状態、VM 111 の Bluetooth アダプター、接続承認の有効期限を確認する'
         expr: >-
           (solix_telemetry_valid == 0)
           and on(job, instance, device) (up{job="solix-ble-exporter"} == 1)
@@ -315,16 +322,16 @@ additionalPrometheusRulesMap:
           severity: warning
       - alert: SolixPairingRequired
         annotations:
-          summary: 'Solix C1000 の接続に承認が必要です'
-          description: '本体のボタンで BLE 接続を承認してください。'
+          summary: 'Solix C1000 本体で BLE 接続の承認が必要'
+          description: 'BLE 接続が未承認のため、本体のボタンで接続を承認する。解消しない場合は VM 111 で solix-ble-pair.service を実行する'
         expr: solix_pairing_required == 1
         for: 30s
         labels:
           severity: warning
       - alert: SolixBatteryLow
         annotations:
-          summary: 'Solix C1000 の残量が 30% 以下です'
-          description: '現在の残量は {{ $value | humanizePercentage }} です。AC 入力を確認してください。'
+          summary: 'Solix C1000 のバッテリー残量が 30% 以下（現在 {{ $value | humanizePercentage }}）'
+          description: 'バッテリー残量が低下している。AC 電源（コンセント・ブレーカー）の状態と消費電力を確認する'
         expr: >-
           solix_battery_charge_ratio <= 0.30
           and on(job, instance, device) (solix_telemetry_valid == 1)
@@ -333,8 +340,8 @@ additionalPrometheusRulesMap:
           severity: warning
       - alert: SolixBatteryCritical
         annotations:
-          summary: 'Solix C1000 の残量が 15% 以下です'
-          description: '現在の残量は {{ $value | humanizePercentage }} です。AC 入力を確認してください。'
+          summary: 'Solix C1000 のバッテリー残量が 15% 以下（現在 {{ $value | humanizePercentage }}）'
+          description: 'バッテリー残量が危険な水準まで低下している。直ちに AC 給電を復旧するか、接続機器のシャットダウンを開始する'
         expr: >-
           solix_battery_charge_ratio <= 0.15
           and on(job, instance, device) (solix_telemetry_valid == 1)
@@ -344,8 +351,8 @@ additionalPrometheusRulesMap:
       # AC 入力断の暫定条件。満充電時と充電中に AC を抜き差しして実測後に調整する。
       - alert: SolixAcInputLost
         annotations:
-          summary: 'Solix C1000 のAC 入力が途絶えた可能性があります'
-          description: 'AC 出力が 20 W 以上で、残量が 15 分間に 1 ポイントを超えて減少しました。'
+          summary: 'Solix C1000 の AC 入力が停止している可能性がある'
+          description: 'AC 出力が 20 W 以上で、直近 15 分間のバッテリー残量の低下幅が 1 パーセントポイントを超えている。停電、ブレーカーの遮断、AC 電源コードの抜けを確認する'
         expr: >-
           (solix_input_power_watts{source="ac"} < 5)
           and on(job, instance, device) (solix_charge_source{source="ac"} == 0)
@@ -358,8 +365,8 @@ additionalPrometheusRulesMap:
           severity: warning
       - alert: SolixDeviceHighTemperature
         annotations:
-          summary: 'Solix C1000 の機器温度が 45 ℃ 以上です'
-          description: '現在の温度は {{ $value }} ℃ です。設置場所の通風と負荷を確認してください。'
+          summary: 'Solix C1000 の機器温度が 45°C 以上（現在 {{ $value }}°C）'
+          description: '本体温度が上昇している。吸排気口の塞がり、周囲温度、充放電の負荷を確認する'
         expr: >-
           solix_device_temperature_celsius >= 45
           and on(job, instance, device) (solix_telemetry_valid == 1)
@@ -368,8 +375,8 @@ additionalPrometheusRulesMap:
           severity: warning
       - alert: SolixDeviceHighTemperature
         annotations:
-          summary: 'Solix C1000 の機器温度が 55 ℃ 以上です'
-          description: '現在の温度は {{ $value }} ℃ です。設置場所の通風と負荷を確認してください。'
+          summary: 'Solix C1000 の機器温度が 55°C 以上（現在 {{ $value }}°C）'
+          description: '過熱保護により出力が停止するおそれがある。直ちに負荷を下げるか、設置場所の冷却・換気を行う'
         expr: >-
           solix_device_temperature_celsius >= 55
           and on(job, instance, device) (solix_telemetry_valid == 1)
@@ -378,8 +385,8 @@ additionalPrometheusRulesMap:
           severity: critical
       - alert: SolixAcOutputOff
         annotations:
-          summary: 'Solix C1000 のAC 出力がオフです'
-          description: '保守退避後に AC 出力を戻し忘れていないか確認してください。'
+          summary: 'Solix C1000 の AC 出力がオフになっている'
+          description: 'AC 出力が停止している。過負荷や省電力設定による自動停止、保守作業後の出力の戻し忘れがないか確認する'
         expr: >-
           solix_output_enabled{port="ac"} == 0
           and on(job, instance, device) (solix_telemetry_valid == 1)
@@ -390,27 +397,24 @@ additionalPrometheusRulesMap:
       rules:
       - alert: HostapdDown
         annotations:
-          description: hostapd_up=0 on VM103 - the AP daemon is down, all bands are
-            offline
-          summary: hostapd process is not running
+          description: 'VM103 で hostapd_up=0 になっており、全バンドの Wi-Fi AP が停止している。VM103 で systemctl status hostapd と journalctl -u hostapd を確認する'
+          summary: 'VM103 の hostapd が停止している'
         expr: hostapd_up == 0
         for: 2m
         labels:
           severity: critical
       - alert: HostapdBandDown
         annotations:
-          description: Interface {{ $labels.interface }} is not up in AP mode - clients
-            on {{ $labels.band }} cannot associate
-          summary: Wi-Fi band {{ $labels.band }} ({{ $labels.interface }}) is down
+          description: 'インターフェース {{ $labels.interface }} が AP モードで稼働しておらず、{{ $labels.band }} のクライアントが接続できない。VM103 で ip -br link と hostapd のログを確認する'
+          summary: 'Wi-Fi バンド {{ $labels.band }}（{{ $labels.interface }}）が停止している'
         expr: hostapd_interface_up == 0
         for: 10m
         labels:
           severity: warning
       - alert: WifiDriverErrors
         annotations:
-          description: Driver {{ $labels.driver }} may be unstable
-          summary: Wi-Fi driver flush queue timeouts rising ({{ $value | printf "%.1f"
-            }}/s)
+          description: 'ドライバ {{ $labels.driver }} が不安定になっている可能性がある。VM103 の dmesg と Wi-Fi クライアントの通信状態を確認する'
+          summary: 'Wi-Fi ドライバの flush queue timeout が増加している（{{ $value | printf "%.1f" }}/s）'
         expr: rate(wifi_flush_queue_timeouts_total[5m]) > 1
         for: 30s
         labels:
@@ -419,10 +423,8 @@ additionalPrometheusRulesMap:
       # 15 分たっても 480M なら自動復旧が効いていない（上限到達や前回の中断）。journalctl -t wifi-usb3-restore を見る
       - alert: WifiDongleOnUsb2
         annotations:
-          description: '{{ $labels.interface }} ({{ $labels.band }}) is linked at {{ $value }}
-            Mbps - automatic USB 3 restore did not work, check journalctl -t wifi-usb3-restore
-            on VM103'
-          summary: Wi-Fi dongle {{ $labels.band }} is stuck on USB 2
+          description: '{{ $labels.interface }}（{{ $labels.band }}）が {{ $value }} Mbps（USB 2）でリンクしており、USB 3 への自動復旧が完了していない。VM103 で journalctl -t wifi-usb3-restore と lsusb -t を確認する'
+          summary: 'Wi-Fi ドングル {{ $labels.band }} が USB 2 で接続されたままになっている'
         expr: wifi_usb_speed_mbps < 5000
         for: 15m
         labels:
@@ -462,8 +464,8 @@ additionalPrometheusRulesMap:
           severity: warning
       - alert: OspfMeshIsolated
         annotations:
-          summary: '{{ $labels.node }} が USB4 メッシュから切れている（OSPF Full ネイバー 0）'
-          description: このホストの Ceph cluster_network と corosync ring1 が通らない。OSD down・PG degraded になる
+          summary: '{{ $labels.node }} が USB4 メッシュから孤立している（OSPF Full ネイバー 0）'
+          description: 'このホストの Ceph cluster_network と corosync ring1 が通信できなくなり、OSD down・PG degraded が発生する。tb0/tb1 のリンク状態、NHI の unbind、ケーブル接続を確認する'
         expr: |
           (
             count by(node) (frr_ospf_neighbor_state{iface=~"tb[01]"} == 7)
@@ -477,7 +479,7 @@ additionalPrometheusRulesMap:
       - alert: TbStormWatchdogUnbound
         annotations:
           summary: '{{ $labels.node }} で tb-storm-watchdog が NHI {{ $labels.pci }}（domain{{ $labels.domain }}）を unbind した'
-          description: '{{ $value | humanizeTimestamp }}（UTC）にイベントストームを止めるために外した。bind し直さず、ケーブルを確認してからホストを再起動する（再起動で消える）。journalctl -t tb-storm-watchdog'
+          description: '{{ $value | humanizeTimestamp }}（UTC）にイベントストームを止めるため自動 unbind した。手動で bind し直さず、ケーブルを確認してからホストを再起動する（再起動で解消する）。ログは journalctl -t tb-storm-watchdog を確認する'
         expr: tb_storm_watchdog_unbind_timestamp_seconds > 0
         for: 0m
         labels:
@@ -497,8 +499,8 @@ additionalPrometheusRulesMap:
       # カーネルメモリが 2.5〜4 GB/日リークし続ける。50 は watchdog の THRESHOLD（5 秒あたり）
       - alert: ThunderboltEventStorm
         annotations:
-          summary: '{{ $labels.node }} の domain{{ $labels.domain }}（{{ $labels.pci }}）で TB イベントが 5 秒に {{ $value }} 件'
-          description: watchdog が unbind していない。journalctl -t tb-storm-watchdog で理由を見る。止めるには unbind か再起動
+          summary: '{{ $labels.node }} の NHI {{ $labels.pci }}（domain{{ $labels.domain }}）で TB イベントが 5 秒間に {{ $value }} 件発生している'
+          description: 'watchdog による自動 unbind が行われていない。journalctl -t tb-storm-watchdog で理由を確認し、止めるには手動 unbind またはホストを再起動する'
         expr: tb_storm_watchdog_events > 50
         for: 3m
         labels:
@@ -519,8 +521,8 @@ additionalPrometheusRulesMap:
       # kernel ラベルは稼働中と導入済み最新の 2 つ。dkms_installed は initramfs への反映も条件にしている
       - alert: TbnetPadNotActive
         annotations:
-          summary: '{{ $labels.node }} で thunderbolt_net のパディングが効いていない{{ if $labels.kernel }}（{{ $labels.kernel }} に未反映）{{ end }}'
-          description: in-tree のドライバだと 253〜256B のフレームが落ちる。kernel があれば、そのカーネルの DKMS 版か initramfs がない（再起動の前に直す）。tbnet_pad_intree_verified が 0 ならソースの差し替え、1 ならロールを流し直す。kernel がなければ、導入済みだが未再起動（docs/phase5.md）
+          summary: '{{ $labels.node }} で thunderbolt_net のパディングが有効になっていない{{ if $labels.kernel }}（{{ $labels.kernel }} に未反映）{{ end }}'
+          description: '標準の in-tree ドライバでは 253〜256 B のフレームが欠落する。kernel ラベルがある場合は、対象カーネル向けの DKMS モジュールまたは initramfs が未生成のため再起動前に修正する（tbnet_pad_intree_verified=0 ならソースを差し替え、1 なら Ansible ロールを再実行する）。kernel ラベルがない場合は導入済みだが未再起動（docs/phase5.md）'
         expr: |
           tbnet_pad_dkms_installed{job="node"} == 0
           or on(node)
@@ -642,10 +644,10 @@ additionalPrometheusRulesMap:
           - (cluster:kube_pod_memory_requests_movable:sum - (cluster:kube_pod_memory_requests_n1_sheddable:sum or vector(0)))
       - alert: NodeFailureMemoryNotTolerated
         annotations:
-          summary: ノードが 1 台落ちると、移る Pod の memory request が {{ $value | humanize1024 }}B 入りきらない
+          summary: 'ノードが 1 台停止すると、移動する Pod の memory request が残りノードに {{ $value | humanize1024 }}B 収まらない'
           description: |
             cluster:kube_memory_n1_headroom:bytes が負。DaemonSet・static Pod・Job と、Prometheus の 1 台分は除いて計算している。
-            直し方は、request を実測（7 日間の p95 × 1.1）に合わせ直す、要らない Pod を減らす、Talos VM のメモリを増やす、のどれか
+            request を実測（7 日間の p95 × 1.1）に合わせ直す、不要な Pod を減らす、Talos VM の割当メモリを増やす、のいずれかで対処する
         expr: -cluster:kube_memory_n1_headroom:bytes > 0
         # ロールアウト中は新旧の Pod が並んで一時的に増えるので、30 分続いたときだけ
         for: 30m

@@ -1,5 +1,5 @@
 [Unit]
-Description=SOLIX BLE exporter
+Description=Anker Solix BLE Prometheus Exporter
 Wants=bluetooth.service network-online.target chrony.service
 After=bluetooth.target network-online.target chrony.service bluetooth.service
 ConditionPathExists=/var/lib/solix-ble-exporter/client_id
